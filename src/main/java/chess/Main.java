@@ -4,20 +4,27 @@ import chess.modelo.GeradorLances;
 import chess.modelo.Lance;
 import chess.modelo.Tabuleiro;
 
-import java.util.List;
-
 public class Main {
     public static void main(String[] args) {
         Tabuleiro t = Tabuleiro.posicaoInicial();
-        List<Lance> lances = GeradorLances.gerar(t);
-        System.out.println("Posição inicial: " + lances.size() + " lances -> " + lances);
+        System.out.println("Início: " + GeradorLances.legais(t).size() + " lances legais");
 
-        // Abrindo espaço para as peças saírem
-        Tabuleiro t2 = t
-                .aplicar(Lance.deTexto("e2e4"))
-                .aplicar(Lance.deTexto("e7e5"));
-        t2.imprimir();
-        List<Lance> lances2 = GeradorLances.gerar(t2);
-        System.out.println(lances2.size() + " lances -> " + lances2);
+        // Mate do Louco: as brancas jogam muito mal e levam mate em 2 lances
+        String[] partida = {"f2f3", "e7e5", "g2g4", "d8h4"};
+        for (String texto : partida) {
+            t = t.aplicar(Lance.deTexto(texto));
+        }
+
+        t.imprimir();
+        int quantos = GeradorLances.legais(t).size();
+        boolean xeque = GeradorLances.emXeque(t);
+        System.out.println("Em xeque? " + xeque);
+        System.out.println("Lances legais: " + quantos);
+
+        if (quantos == 0 && xeque) {
+            System.out.println("XEQUE-MATE! Vitória das " + t.getVez().oposta());
+        } else if (quantos == 0) {
+            System.out.println("Afogamento: empate.");
+        }
     }
 }

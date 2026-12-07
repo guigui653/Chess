@@ -24,8 +24,86 @@ public class GeradorLances {
     private GeradorLances() {
     }
 
-    /** Todos os lances possíveis para quem tem a vez. */
-    public static List<Lance> gerar(Tabuleiro t) {
+    // ================= Lances legais =================
+
+    /** Lances que podem ser jogados de verdade (não deixam o próprio rei em xeque). */
+    public static List<Lance> legais(Tabuleiro t) {
+        Cor minhaCor = t.getVez();
+        List<Lance> resultado = new ArrayList<>();
+
+        for (Lance lance : pseudoLegais(t)) {
+            Tabuleiro depois = t.aplicar(lance);                 // "e se eu jogar isso?"
+            int meuRei = depois.casaDoRei(minhaCor);
+            if (!estaAtacada(depois, meuRei, minhaCor.oposta())) {
+                resultado.add(lance);                            // rei seguro: lance legal
+            }
+        }
+        return resultado;
+    }
+
+    /** Quem tem a vez está em xeque? */
+    public static boolean emXeque(Tabuleiro t) {
+        Cor cor = t.getVez();
+        return estaAtacada(t, t.casaDoRei(cor), cor.oposta());
+    }
+
+    // ================= Detecção de ataque =================
+
+    /** A casa está sendo atacada por alguma peça da cor "atacante"? */
+    public static boolean estaAtacada(Tabuleiro t, int casa, Cor atacante) {
+        int col = Tabuleiro.coluna(casa);
+        int lin = Tabuleiro.linha(casa);
+
+        // Peão: ele ataca na diagonal "pra frente", então olhamos "pra trás" a partir da casa
+        int linhaDoPeao = lin - atacante.direcaoPeao();
+        if (temPeca(t, col - 1, linhaDoPeao, TipoPeca.PEAO, atacante)) return true;
+        if (temPeca(t, col + 1, linhaDoPeao, TipoPeca.PEAO, atacante)) return true;
+
+        // Cavalo e rei: um salto a partir da casa
+        for (int[] d : CAVALO) {
+            if (temPeca(t, col + d[0], lin + d[1], TipoPeca.CAVALO, atacante)) return true;
+        }
+        for (int[] d : TODAS) {
+            if (temPeca(t, col + d[0], lin + d[1], TipoPeca.REI, atacante)) return true;
+        }
+
+        // Peças que deslizam: torre/dama nas retas, bispo/dama nas diagonais
+        if (atacadaPorDeslize(t, col, lin, RETAS, TipoPeca.TORRE, atacante)) return true;
+        return atacadaPorDeslize(t, col, lin, DIAGONAIS, TipoPeca.BISPO, atacante);
+    }
+
+    /** Desliza a partir da casa: a primeira peça encontrada é um atacante? */
+    private static boolean atacadaPorDeslize(Tabuleiro t, int col, int lin, int[][] direcoes,
+                                             TipoPeca tipo, Cor atacante) {
+        for (int[] d : direcoes) {
+            int c = col + d[0];
+            int l = lin + d[1];
+            while (Tabuleiro.dentro(c, l)) {
+                Peca p = t.get(Tabuleiro.casa(c, l));
+                if (p != null) {
+                    boolean ehAtacante = p.cor() == atacante
+                            && (p.tipo() == tipo || p.tipo() == TipoPeca.DAMA);
+                    if (ehAtacante) return true;
+                    break; // qualquer outra peça bloqueia esta direção
+                }
+                c += d[0];
+                l += d[1];
+            }
+        }
+        return false;
+    }
+
+    /** Existe uma peça deste tipo e desta cor nessa coordenada? */
+    private static boolean temPeca(Tabuleiro t, int col, int lin, TipoPeca tipo, Cor cor) {
+        if (!Tabuleiro.dentro(col, lin)) return false;
+        Peca p = t.get(Tabuleiro.casa(col, lin));
+        return p != null && p.tipo() == tipo && p.cor() == cor;
+    }
+
+    // ================= Lances pseudo-legais =================
+
+    /** Todos os movimentos das peças, SEM checar se o rei fica em xeque. */
+    private static List<Lance> pseudoLegais(Tabuleiro t) {
         List<Lance> lances = new ArrayList<>();
         Cor cor = t.getVez();
 

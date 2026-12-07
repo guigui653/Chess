@@ -73,6 +73,17 @@ public class Tabuleiro {
         return vez;
     }
 
+    /** Em qual casa está o rei desta cor? */
+    public int casaDoRei(Cor cor) {
+        for (int i = 0; i < 64; i++) {
+            Peca p = casas[i];
+            if (p != null && p.tipo() == TipoPeca.REI && p.cor() == cor) {
+                return i;
+            }
+        }
+        throw new IllegalStateException("Não existe rei " + cor + " no tabuleiro!");
+    }
+
     // ================= Jogadas =================
 
     /** Devolve um NOVO tabuleiro com o lance aplicado. Este aqui não muda. */
