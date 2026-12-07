@@ -10,11 +10,16 @@ import chess.ia.IAAlfaBeta;
 import chess.jogadores.Jogador;
 import chess.jogadores.JogadorHumano;
 import chess.modelo.Cor;
+import chess.modelo.Lance;
+import chess.modelo.NotacaoAlgebrica;
+import chess.modelo.Tabuleiro;
 
+import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -23,6 +28,7 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSlider;
 import javax.swing.JTextArea;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.filechooser.FileNameExtensionFilter;
@@ -31,17 +37,19 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridLayout;
+import java.awt.event.ActionEvent;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** A janela principal: menu de configuração, tabuleiro, lista de lances e placar. */
+/** A janela principal: menu, tabuleiro, lista de lances, placar e análise de PGN. */
 public class JanelaXadrez extends JFrame {
 
     private static final String[] TIPOS = {
@@ -62,14 +70,23 @@ public class JanelaXadrez extends JFrame {
     private final JTextArea textoPlacar = new JTextArea();
     private final JLabel status = new JLabel(" ");
 
-    // ===== Estado =====
+    // ===== Estado: partida ao vivo =====
     private Partida partidaAtual;
     private Thread threadAtual;
     private final Map<String, int[]> placar = new LinkedHashMap<>();   // nome -> {vitórias, empates, derrotas}
 
+    // ===== Estado: análise de um PGN carregado =====
+    private boolean modoAnalise = false;
+    private final List<Tabuleiro> posicoesAnalise = new ArrayList<>();   // posição 0 = início
+    private final List<Lance> lancesAnalise = new ArrayList<>();
+    private final List<String> notacaoAnalise = new ArrayList<>();
+    private int indiceAnalise = 0;                                       // quantos lances já foram jogados
+    private String tituloAnalise = "";
+
     public JanelaXadrez() {
         super("Xadrez — Humanos e IAs");
         montarTela();
+        configurarTeclado();
         novaPartida();
     }
 
@@ -80,10 +97,12 @@ public class JanelaXadrez extends JFrame {
         comboNivel.setSelectedIndex(1);
 
         JButton botaoNova = new JButton("Nova partida");
-        botaoNova.addActionListener(e -> novaPartida());   // EVENTO: clique no botão
-        JButton botaoPgn = new JButton("Salvar PGN");
-        botaoPgn.addActionListener(e -> salvarPgn());
-        velocidade.addChangeListener(e -> {                 // EVENTO: mexeu na barra
+        botaoNova.addActionListener(e -> novaPartida());
+        JButton botaoSalvar = new JButton("Salvar PGN");
+        botaoSalvar.addActionListener(e -> salvarPgn());
+        JButton botaoAbrir = new JButton("Abrir PGN");
+        botaoAbrir.addActionListener(e -> abrirPgn());
+        velocidade.addChangeListener(e -> {
             if (partidaAtual != null) {
                 partidaAtual.setPausaEntreLancesMs(velocidade.getValue());
             }
@@ -98,7 +117,6 @@ public class JanelaXadrez extends JFrame {
         linha1.add(new JLabel("   Nível:"));
         linha1.add(comboNivel);
         linha1.add(botaoNova);
-        linha1.add(botaoPgn);
 
         JPanel linha2 = new JPanel(new FlowLayout(FlowLayout.LEFT));
         linha2.add(new JLabel("Pausa entre lances (ms):"));
@@ -107,12 +125,14 @@ public class JanelaXadrez extends JFrame {
         velocidade.setPaintLabels(true);
         linha2.add(velocidade);
         linha2.add(repetir);
+        linha2.add(botaoSalvar);
+        linha2.add(botaoAbrir);
 
         JPanel topo = new JPanel(new GridLayout(2, 1));
         topo.add(linha1);
         topo.add(linha2);
 
-        // --- Lateral: lances + placar ---
+        // --- Lateral: lances + navegação + placar ---
         textoLances.setEditable(false);
         textoLances.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 14));
         textoPlacar.setEditable(false);
@@ -122,11 +142,21 @@ public class JanelaXadrez extends JFrame {
         rolagemLances.setBorder(BorderFactory.createTitledBorder("Lances"));
         JScrollPane rolagemPlacar = new JScrollPane(textoPlacar);
         rolagemPlacar.setBorder(BorderFactory.createTitledBorder("Placar (V / E / D)"));
-        rolagemPlacar.setPreferredSize(new Dimension(300, 180));
+        rolagemPlacar.setPreferredSize(new Dimension(300, 160));
+
+        JPanel navegacao = new JPanel(new GridLayout(1, 4, 4, 0));
+        navegacao.add(botaoNavegacao("«", "Início", () -> irPara(0)));
+        navegacao.add(botaoNavegacao("‹", "Lance anterior (seta ←)", () -> irPara(indiceAnalise - 1)));
+        navegacao.add(botaoNavegacao("›", "Próximo lance (seta →)", () -> irPara(indiceAnalise + 1)));
+        navegacao.add(botaoNavegacao("»", "Fim", () -> irPara(lancesAnalise.size())));
+
+        JPanel parteDeBaixo = new JPanel(new BorderLayout(5, 5));
+        parteDeBaixo.add(navegacao, BorderLayout.NORTH);
+        parteDeBaixo.add(rolagemPlacar, BorderLayout.CENTER);
 
         JPanel lateral = new JPanel(new BorderLayout(5, 5));
         lateral.add(rolagemLances, BorderLayout.CENTER);
-        lateral.add(rolagemPlacar, BorderLayout.SOUTH);
+        lateral.add(parteDeBaixo, BorderLayout.SOUTH);
         lateral.setPreferredSize(new Dimension(340, 560));
 
         // --- Rodapé: status ---
@@ -145,7 +175,35 @@ public class JanelaXadrez extends JFrame {
         setLocationRelativeTo(null);
     }
 
-    // ================= Partidas =================
+    private JButton botaoNavegacao(String texto, String dica, Runnable acao) {
+        JButton botao = new JButton(texto);
+        botao.setFont(botao.getFont().deriveFont(Font.BOLD, 18f));
+        botao.setToolTipText(dica);                 // texto que aparece ao parar o mouse em cima
+        botao.setFocusable(false);                  // assim as setas do teclado continuam funcionando
+        botao.addActionListener(e -> acao.run());
+        return botao;
+    }
+
+    /** Setas ← e → navegam pelos lances, onde quer que o foco esteja na janela. */
+    private void configurarTeclado() {
+        JComponent raiz = getRootPane();
+        raiz.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("LEFT"), "anterior");
+        raiz.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("RIGHT"), "proximo");
+        raiz.getActionMap().put("anterior", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                irPara(indiceAnalise - 1);
+            }
+        });
+        raiz.getActionMap().put("proximo", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                irPara(indiceAnalise + 1);
+            }
+        });
+    }
+
+    // ================= Partidas ao vivo =================
 
     /** "Fábrica" de jogadores: transforma a opção escolhida na lista num objeto Jogador. */
     private Jogador criarJogador(String tipo) {
@@ -159,20 +217,24 @@ public class JanelaXadrez extends JFrame {
         };
     }
 
-    private void novaPartida() {
-        // 1) Para a partida anterior, se houver
+    /** Para a partida ao vivo, se houver uma rodando. */
+    private void pararPartidaAtual() {
         if (partidaAtual != null) {
             partidaAtual.parar();
-            threadAtual.interrupt();     // acorda quem estiver esperando (ex.: humano esperando clique)
+            threadAtual.interrupt();
+            partidaAtual = null;
         }
+    }
 
-        // 2) Cria a nova
+    private void novaPartida() {
+        pararPartidaAtual();
+        modoAnalise = false;
+
         Jogador brancas = criarJogador((String) comboBrancas.getSelectedItem());
         Jogador pretas = criarJogador((String) comboPretas.getSelectedItem());
         Partida partida = new Partida(brancas, pretas, false);
         partida.setPausaEntreLancesMs(velocidade.getValue());
 
-        // 3) Ouvinte: copia a lista de lances AGORA (na thread da partida) e manda a tela atualizar depois
         partida.setOuvinte(p -> {
             List<String> lances = p.getLancesEmNotacao(true);
             SwingUtilities.invokeLater(() -> atualizarTela(p, lances));
@@ -182,7 +244,6 @@ public class JanelaXadrez extends JFrame {
         textoLances.setText("");
         painel.setPartida(partida);
 
-        // 4) Dispara a partida em segundo plano
         threadAtual = new Thread(partida::jogar);
         threadAtual.setDaemon(true);
         threadAtual.start();
@@ -195,15 +256,13 @@ public class JanelaXadrez extends JFrame {
             return;     // aviso atrasado de uma partida antiga: ignora
         }
         painel.atualizar();
-        mostrarLances(lances);
+        mostrarLances(lances, -1);
 
-        // Status e fim de jogo
         String fim = p.getMotivoDoFim();
         if (fim != null) {
             status.setText(fim + "  (" + lances.size() + " lances)");
             registrarResultado(p);
             if (repetir.isSelected() && !temHumano(p)) {
-                // Espera 2 segundos e começa outra (o Timer do Swing já roda na EDT)
                 Timer espera = new Timer(2000, e -> {
                     if (partidaAtual == p) {
                         novaPartida();
@@ -220,39 +279,45 @@ public class JanelaXadrez extends JFrame {
         }
     }
 
-    /** Mostra os lances em pares: "1. e4       e5". */
-    private void mostrarLances(List<String> lances) {
+    /**
+     * Mostra os lances em pares: "1. e4       e5".
+     * @param destaque índice do lance a marcar com [colchetes], ou -1 para nenhum
+     */
+    private void mostrarLances(List<String> lances, int destaque) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < lances.size(); i += 2) {
-            String branco = lances.get(i);
-            String preto = (i + 1 < lances.size()) ? lances.get(i + 1) : "";
-            sb.append(String.format("%3d. %-9s %s%n", i / 2 + 1, branco, preto));
+            String branco = marcar(lances.get(i), i == destaque);
+            String preto = (i + 1 < lances.size()) ? marcar(lances.get(i + 1), i + 1 == destaque) : "";
+            sb.append(String.format("%3d. %-10s %s%n", i / 2 + 1, branco, preto));
         }
         textoLances.setText(sb.toString());
-        textoLances.setCaretPosition(textoLances.getDocument().getLength());   // rola até o fim
+        if (destaque < 0) {
+            textoLances.setCaretPosition(textoLances.getDocument().getLength());   // rola até o fim
+        }
+    }
+
+    private static String marcar(String lance, boolean destacar) {
+        return destacar ? "[" + lance + "]" : " " + lance;
     }
 
     private boolean temHumano(Partida p) {
         return p.getBrancas() instanceof JogadorHumano || p.getPretas() instanceof JogadorHumano;
     }
 
-    // ================= PGN =================
+    // ================= Salvar PGN =================
 
-    /** Abre a janela "Salvar como..." e grava a partida atual num arquivo .pgn. */
     private void salvarPgn() {
         if (partidaAtual == null || partidaAtual.getNumeroDeLances() == 0) {
-            JOptionPane.showMessageDialog(this, "Ainda não há lances para salvar.");
+            JOptionPane.showMessageDialog(this, "Não há uma partida em andamento para salvar.");
             return;
         }
 
         String sugestao = "partida_" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm")) + ".pgn";
-        JFileChooser escolha = new JFileChooser();
-        escolha.setDialogTitle("Salvar partida em PGN");
-        escolha.setFileFilter(new FileNameExtensionFilter("Partidas de xadrez (*.pgn)", "pgn"));
+        JFileChooser escolha = criarEscolhaDeArquivo("Salvar partida em PGN");
         escolha.setSelectedFile(new File(sugestao));
 
         if (escolha.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
-            return;     // a pessoa clicou em Cancelar
+            return;
         }
 
         File arquivo = escolha.getSelectedFile();
@@ -264,9 +329,77 @@ public class JanelaXadrez extends JFrame {
             Files.writeString(arquivo.toPath(), Pgn.gerar(partidaAtual), StandardCharsets.UTF_8);
             status.setText("Partida salva em " + arquivo.getName());
         } catch (IOException ex) {
-            JOptionPane.showMessageDialog(this, "Não foi possível salvar:\n" + ex.getMessage(),
-                    "Erro", JOptionPane.ERROR_MESSAGE);
+            mostrarErro("Não foi possível salvar:\n" + ex.getMessage());
         }
+    }
+
+    // ================= Abrir PGN (modo análise) =================
+
+    private void abrirPgn() {
+        JFileChooser escolha = criarEscolhaDeArquivo("Abrir partida PGN");
+        if (escolha.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        Pgn.PartidaCarregada carregada;
+        try {
+            String texto = Files.readString(escolha.getSelectedFile().toPath(), StandardCharsets.UTF_8);
+            carregada = Pgn.ler(texto);
+        } catch (IOException ex) {
+            mostrarErro("Não foi possível ler o arquivo:\n" + ex.getMessage());
+            return;
+        } catch (IllegalArgumentException ex) {
+            mostrarErro("O arquivo tem um problema:\n" + ex.getMessage());
+            return;
+        }
+
+        // Pré-calcula TODAS as posições: navegar fica instantâneo
+        pararPartidaAtual();
+        modoAnalise = true;
+        posicoesAnalise.clear();
+        lancesAnalise.clear();
+        notacaoAnalise.clear();
+
+        Tabuleiro t = carregada.posicaoInicial();
+        posicoesAnalise.add(t);
+        for (Lance l : carregada.lances()) {
+            notacaoAnalise.add(NotacaoAlgebrica.san(t, l, true));   // em português, para a tela
+            t = t.aplicar(l);
+            lancesAnalise.add(l);
+            posicoesAnalise.add(t);
+        }
+
+        String brancas = carregada.tags().getOrDefault("White", "?");
+        String pretas = carregada.tags().getOrDefault("Black", "?");
+        tituloAnalise = brancas + " × " + pretas + "  (" + carregada.resultado() + ")";
+        irPara(0);
+    }
+
+    /** Vai para a posição depois de "indice" lances (0 = posição inicial). */
+    private void irPara(int indice) {
+        if (!modoAnalise) {
+            return;
+        }
+        indiceAnalise = Math.max(0, Math.min(indice, lancesAnalise.size()));   // não deixa sair dos limites
+
+        Lance ultimo = (indiceAnalise > 0) ? lancesAnalise.get(indiceAnalise - 1) : null;
+        painel.mostrarPosicao(posicoesAnalise.get(indiceAnalise), ultimo);
+        mostrarLances(notacaoAnalise, indiceAnalise - 1);
+        status.setText(tituloAnalise + "   —   lance " + indiceAnalise + " de " + lancesAnalise.size()
+                + "   (use ← →)");
+    }
+
+    // ================= Utilitários =================
+
+    private JFileChooser criarEscolhaDeArquivo(String titulo) {
+        JFileChooser escolha = new JFileChooser();
+        escolha.setDialogTitle(titulo);
+        escolha.setFileFilter(new FileNameExtensionFilter("Partidas de xadrez (*.pgn)", "pgn"));
+        return escolha;
+    }
+
+    private void mostrarErro(String mensagem) {
+        JOptionPane.showMessageDialog(this, mensagem, "Erro", JOptionPane.ERROR_MESSAGE);
     }
 
     // ================= Placar =================
@@ -298,9 +431,9 @@ public class JanelaXadrez extends JFrame {
     public static void main(String[] args) {
         // Tema escuro moderno + alguns ajustes finos de estilo
         com.formdev.flatlaf.FlatDarkLaf.setup();
-        javax.swing.UIManager.put("Button.arc", 12);              // botões arredondados
-        javax.swing.UIManager.put("Component.arc", 12);           // listas e campos arredondados
-        javax.swing.UIManager.put("ScrollBar.thumbArc", 999);     // barra de rolagem em "pílula"
+        javax.swing.UIManager.put("Button.arc", 12);
+        javax.swing.UIManager.put("Component.arc", 12);
+        javax.swing.UIManager.put("ScrollBar.thumbArc", 999);
         javax.swing.UIManager.put("ScrollBar.width", 10);
         javax.swing.UIManager.put("TitlePane.unifiedBackground", true);
         javax.swing.UIManager.put("defaultFont", new Font("Segoe UI", Font.PLAIN, 14));

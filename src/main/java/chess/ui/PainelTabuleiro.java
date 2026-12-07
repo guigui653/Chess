@@ -24,7 +24,10 @@ import java.awt.event.MouseEvent;
 import java.awt.font.GlyphVector;
 import java.util.List;
 
-/** Área da janela que desenha o tabuleiro e recebe os cliques do jogador humano. */
+/**
+ * Área da janela que desenha o tabuleiro.
+ * Dois modos: uma PARTIDA ao vivo (com cliques do humano) ou uma POSIÇÃO FIXA (ao navegar num PGN).
+ */
 public class PainelTabuleiro extends JPanel {
 
     private static final Color CASA_CLARA = new Color(238, 238, 210);   // creme
@@ -34,13 +37,17 @@ public class PainelTabuleiro extends JPanel {
     private static final Color DESTAQUE_SELECAO = new Color(100, 160, 230, 170);
     private static final Color BOLINHA = new Color(40, 40, 40, 90);
 
+    // Modo 1: partida ao vivo
     private Partida partida;
     private int selecionada = -1;      // casa da peça que o humano clicou; -1 = nenhuma
+
+    // Modo 2: posição fixa (análise de PGN)
+    private Tabuleiro posicaoFixa;
+    private Lance lanceFixo;
 
     public PainelTabuleiro() {
         setPreferredSize(new Dimension(560, 560));
 
-        // "Quando o mouse for pressionado em cima de mim, chame clique(...)"
         addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
@@ -49,8 +56,20 @@ public class PainelTabuleiro extends JPanel {
         });
     }
 
+    /** Modo 1: mostra uma partida ao vivo. */
     public void setPartida(Partida partida) {
         this.partida = partida;
+        this.posicaoFixa = null;
+        this.lanceFixo = null;
+        this.selecionada = -1;
+        repaint();
+    }
+
+    /** Modo 2: mostra uma posição parada, destacando o lance que levou até ela (pode ser null). */
+    public void mostrarPosicao(Tabuleiro posicao, Lance lanceQueLevouAqui) {
+        this.partida = null;
+        this.posicaoFixa = posicao;
+        this.lanceFixo = lanceQueLevouAqui;
         this.selecionada = -1;
         repaint();
     }
@@ -58,6 +77,15 @@ public class PainelTabuleiro extends JPanel {
     /** Chamado a cada lance, para redesenhar. */
     public void atualizar() {
         repaint();
+    }
+
+    /** O tabuleiro que deve aparecer agora, seja qual for o modo. */
+    private Tabuleiro tabuleiroVisivel() {
+        return (partida != null) ? partida.getTabuleiro() : posicaoFixa;
+    }
+
+    private Lance lanceDestacado() {
+        return (partida != null) ? partida.getUltimoLance() : lanceFixo;
     }
 
     // ================= Coordenadas (com o tabuleiro possivelmente virado) =================
@@ -73,7 +101,6 @@ public class PainelTabuleiro extends JPanel {
                 && !(partida.getBrancas() instanceof JogadorHumano);
     }
 
-    /** Casa do tabuleiro -> coluna/linha na TELA (0..7, com a linha 0 da tela em cima). */
     private int colunaNaTela(int casa) {
         return invertido() ? 7 - Tabuleiro.coluna(casa) : Tabuleiro.coluna(casa);
     }
@@ -99,7 +126,7 @@ public class PainelTabuleiro extends JPanel {
 
     private void clique(int x, int y) {
         if (partida == null || partida.getMotivoDoFim() != null) {
-            return;                                             // sem partida ou partida encerrada
+            return;                                             // modo análise, ou partida encerrada
         }
         if (!(partida.getJogadorDaVez() instanceof JogadorHumano humano)) {
             return;                                             // não é a vez de um humano
@@ -110,7 +137,6 @@ public class PainelTabuleiro extends JPanel {
         }
         Tabuleiro t = partida.getTabuleiro();
 
-        // Já tinha uma peça selecionada? Então este clique pode ser o DESTINO.
         if (selecionada >= 0) {
             List<Lance> opcoes = GeradorLances.legais(t).stream()
                     .filter(l -> l.de() == selecionada && l.para() == casa)
@@ -119,27 +145,25 @@ public class PainelTabuleiro extends JPanel {
                 Lance escolhido = (opcoes.size() == 1) ? opcoes.get(0) : perguntarPromocao(opcoes);
                 selecionada = -1;
                 if (escolhido != null) {
-                    humano.entregar(escolhido);                 // 📬 deposita na caixa de correio
+                    humano.entregar(escolhido);
                 }
                 repaint();
                 return;
             }
         }
 
-        // Senão, este clique seleciona uma peça (se for da cor de quem joga)
         Peca p = t.get(casa);
         selecionada = (p != null && p.cor() == t.getVez()) ? casa : -1;
         repaint();
     }
 
-    /** Na promoção existem 4 lances (dama, torre, bispo, cavalo): pergunta qual. */
     private Lance perguntarPromocao(List<Lance> opcoes) {
         String[] nomes = {"Dama", "Torre", "Bispo", "Cavalo"};
         TipoPeca[] tipos = {TipoPeca.DAMA, TipoPeca.TORRE, TipoPeca.BISPO, TipoPeca.CAVALO};
         int escolha = JOptionPane.showOptionDialog(this, "Promover o peão para:", "Promoção",
                 JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, nomes, nomes[0]);
         if (escolha < 0) {
-            return null;                                        // fechou a janelinha: cancela
+            return null;
         }
         for (Lance l : opcoes) {
             if (l.promocao() == tipos[escolha]) {
@@ -154,15 +178,15 @@ public class PainelTabuleiro extends JPanel {
     @Override
     protected void paintComponent(Graphics g0) {
         super.paintComponent(g0);
-        if (partida == null) {
+        Tabuleiro t = tabuleiroVisivel();          // lê UMA vez: a partida pode mudar enquanto desenhamos
+        if (t == null) {
             return;
         }
         Graphics2D g = (Graphics2D) g0;
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-        Tabuleiro t = partida.getTabuleiro();     // lê UMA vez: a partida pode mudar enquanto desenhamos
         desenharCasas(g);
-        desenharDestaques(g, t);
+        desenharDestaques(g, t, lanceDestacado());
         desenharCoordenadas(g);
         desenharPecas(g, t);
         desenharBolinhas(g, t);
@@ -175,8 +199,7 @@ public class PainelTabuleiro extends JPanel {
         }
     }
 
-    private void desenharDestaques(Graphics2D g, Tabuleiro t) {
-        Lance ultimo = partida.getUltimoLance();
+    private void desenharDestaques(Graphics2D g, Tabuleiro t, Lance ultimo) {
         if (ultimo != null) {
             pintarCasa(g, ultimo.de(), DESTAQUE_LANCE);
             pintarCasa(g, ultimo.para(), DESTAQUE_LANCE);
@@ -189,7 +212,6 @@ public class PainelTabuleiro extends JPanel {
         }
     }
 
-    /** Bolinhas nas casas para onde a peça selecionada pode ir. */
     private void desenharBolinhas(Graphics2D g, Tabuleiro t) {
         if (selecionada < 0) {
             return;
@@ -216,8 +238,8 @@ public class PainelTabuleiro extends JPanel {
         int lado = lado();
         g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, Math.max(10, lado / 6)));
         for (int i = 0; i < 8; i++) {
-            int col = invertido() ? 7 - i : i;                  // letra da coluna i da tela
-            int num = invertido() ? i + 1 : 8 - i;              // número da linha i da tela
+            int col = invertido() ? 7 - i : i;
+            int num = invertido() ? i + 1 : 8 - i;
             g.setColor(i % 2 == 0 ? CASA_CLARA : CASA_ESCURA);
             g.drawString(String.valueOf((char) ('a' + col)), i * lado + lado - lado / 5, 8 * lado - 4);
             g.setColor(i % 2 == 0 ? CASA_ESCURA : CASA_CLARA);

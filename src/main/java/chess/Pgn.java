@@ -1,17 +1,38 @@
 package chess;
 
+import chess.modelo.GeradorLances;
+import chess.modelo.Lance;
+import chess.modelo.NotacaoAlgebrica;
+import chess.modelo.Tabuleiro;
+
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-/** Gera o texto de uma partida no formato PGN, o padrão mundial do xadrez. */
+/** Lê e escreve partidas no formato PGN, o padrão mundial do xadrez. */
 public final class Pgn {
 
     private static final int LARGURA_MAXIMA = 80;   // o padrão PGN recomenda linhas de até 80 caracteres
 
+    /** Uma tag do cabeçalho: [Nome "valor"] */
+    private static final Pattern TAG = Pattern.compile("\\[(\\w+)\\s+\"(.*)\"\\]");
+
+    /** O resultado da leitura de um arquivo PGN. */
+    public record PartidaCarregada(Map<String, String> tags, Tabuleiro posicaoInicial,
+                                   List<Lance> lances, String resultado) {
+    }
+
     private Pgn() {
     }
+
+    // =====================================================================
+    //                              ESCREVER
+    // =====================================================================
 
     public static String gerar(Partida partida) {
         String resultado = codigoDoResultado(partida.getResultado());
@@ -73,5 +94,111 @@ public final class Pgn {
     private static void tag(StringBuilder sb, String nome, String valor) {
         String seguro = valor.replace("\\", "\\\\").replace("\"", "\\\"");
         sb.append('[').append(nome).append(" \"").append(seguro).append("\"]\n");
+    }
+
+    // =====================================================================
+    //                                LER
+    // =====================================================================
+
+    /**
+     * Lê o texto de um PGN (a primeira partida do arquivo).
+     * @throws IllegalArgumentException se algum lance não puder ser interpretado
+     */
+    public static PartidaCarregada ler(String texto) {
+        Map<String, String> tags = new LinkedHashMap<>();
+        StringBuilder corpo = new StringBuilder();
+        boolean comecaramOsLances = false;
+
+        // ----- 1) Separa as tags do corpo (os lances) -----
+        for (String linha : texto.split("\\R")) {          // \R = qualquer tipo de quebra de linha
+            linha = linha.trim();
+            if (linha.startsWith("[")) {
+                if (comecaramOsLances) {
+                    break;                                  // começou a SEGUNDA partida do arquivo: para
+                }
+                Matcher m = TAG.matcher(linha);
+                if (m.matches()) {
+                    tags.put(m.group(1), m.group(2).replace("\\\"", "\"").replace("\\\\", "\\"));
+                }
+            } else if (!linha.isEmpty() && !linha.startsWith("%")) {
+                comecaramOsLances = true;
+                int pontoEVirgula = linha.indexOf(';');     // ";" = comentário até o fim da linha
+                corpo.append(pontoEVirgula >= 0 ? linha.substring(0, pontoEVirgula) : linha).append(' ');
+            }
+        }
+
+        // ----- 2) Posição inicial: a padrão, ou a da tag [FEN], se existir -----
+        Tabuleiro posicaoInicial = tags.containsKey("FEN")
+                ? Tabuleiro.deFen(tags.get("FEN"))
+                : Tabuleiro.posicaoInicial();
+
+        // ----- 3) Interpreta cada "palavra" do corpo -----
+        String limpo = removerComentariosEVariantes(corpo.toString());
+        List<Lance> lances = new ArrayList<>();
+        String resultado = "*";
+        Tabuleiro t = posicaoInicial;
+
+        for (String palavra : limpo.split("\\s+")) {
+            if (palavra.equals("1-0") || palavra.equals("0-1") || palavra.equals("1/2-1/2") || palavra.equals("*")) {
+                resultado = palavra;
+                continue;
+            }
+            String lanceTexto = palavra.replaceAll("^\\d+\\.+", "");   // tira "12." ou "12..." do começo
+            if (lanceTexto.isEmpty() || lanceTexto.startsWith("$")) {
+                continue;                                               // era só um número, ou uma anotação $1
+            }
+
+            Lance lance = encontrarLance(t, lanceTexto);
+            if (lance == null) {
+                int numero = lances.size() / 2 + 1;
+                throw new IllegalArgumentException(
+                        "Lance inválido no lance " + numero + ": \"" + lanceTexto + "\"");
+            }
+            lances.add(lance);
+            t = t.aplicar(lance);
+        }
+
+        return new PartidaCarregada(tags, posicaoInicial, List.copyOf(lances), resultado);
+    }
+
+    /** O truque: gera a notação de cada lance legal e procura a que bate com o texto. */
+    private static Lance encontrarLance(Tabuleiro t, String texto) {
+        String procurado = normalizar(texto);
+        for (Lance lance : GeradorLances.legais(t)) {
+            if (normalizar(NotacaoAlgebrica.san(t, lance, false)).equals(procurado)) {
+                return lance;
+            }
+        }
+        return null;
+    }
+
+    /** Deixa as duas notações "comparáveis": tira xeque, anotações e variações de escrita. */
+    private static String normalizar(String san) {
+        return san
+                .replace("0-0-0", "O-O-O")     // alguns programas escrevem o roque com zeros
+                .replace("0-0", "O-O")
+                .replaceAll("[+#!?=]", "");     // tira +, #, !, ?, e o "=" da promoção (e8=Q == e8Q)
+    }
+
+    /** Remove { comentários } e ( variantes ), inclusive variantes dentro de variantes. */
+    private static String removerComentariosEVariantes(String texto) {
+        StringBuilder sb = new StringBuilder();
+        int nivelVariante = 0;
+        boolean emComentario = false;
+
+        for (char c : texto.toCharArray()) {
+            if (emComentario) {
+                if (c == '}') emComentario = false;
+            } else if (c == '{') {
+                emComentario = true;
+            } else if (c == '(') {
+                nivelVariante++;
+            } else if (c == ')') {
+                nivelVariante--;
+            } else if (nivelVariante == 0) {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 }
