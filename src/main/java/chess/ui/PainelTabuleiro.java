@@ -38,7 +38,7 @@ public class PainelTabuleiro extends JPanel {
     private int selecionada = -1;      // casa da peça que o humano clicou; -1 = nenhuma
 
     public PainelTabuleiro() {
-        setPreferredSize(new Dimension(640, 640));
+        setPreferredSize(new Dimension(560, 560));
 
         // "Quando o mouse for pressionado em cima de mim, chame clique(...)"
         addMouseListener(new MouseAdapter() {

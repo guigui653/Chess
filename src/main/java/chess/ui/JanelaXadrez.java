@@ -106,7 +106,7 @@ public class JanelaXadrez extends JFrame {
         textoLances.setEditable(false);
         textoLances.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 14));
         textoPlacar.setEditable(false);
-        textoPlacar.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        textoPlacar.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
 
         JScrollPane rolagemLances = new JScrollPane(textoLances);
         rolagemLances.setBorder(BorderFactory.createTitledBorder("Lances"));
@@ -117,7 +117,7 @@ public class JanelaXadrez extends JFrame {
         JPanel lateral = new JPanel(new BorderLayout(5, 5));
         lateral.add(rolagemLances, BorderLayout.CENTER);
         lateral.add(rolagemPlacar, BorderLayout.SOUTH);
-        lateral.setPreferredSize(new Dimension(310, 640));
+        lateral.setPreferredSize(new Dimension(340, 560));
 
         // --- Rodapé: status ---
         status.setFont(status.getFont().deriveFont(Font.BOLD, 16f));
@@ -256,7 +256,7 @@ public class JanelaXadrez extends JFrame {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, int[]> e : placar.entrySet()) {
             int[] r = e.getValue();
-            sb.append(String.format("%-26s %2d / %2d / %2d%n", e.getKey(), r[0], r[1], r[2]));
+            sb.append(String.format("%-26s %2d/%2d/%2d%n", e.getKey(), r[0], r[1], r[2]));
         }
         textoPlacar.setText(sb.toString());
     }
