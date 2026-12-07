@@ -4,14 +4,15 @@ import chess.jogadores.Jogador;
 import chess.modelo.Cor;
 import chess.modelo.GeradorLances;
 import chess.modelo.Lance;
+import chess.modelo.NotacaoAlgebrica;
 import chess.modelo.Peca;
 import chess.modelo.Tabuleiro;
 import chess.modelo.TipoPeca;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /** Controla uma partida do início ao fim: turnos, regras de término e histórico. */
 public class Partida {
@@ -32,12 +33,17 @@ public class Partida {
     private volatile Tabuleiro tabuleiro = Tabuleiro.posicaoInicial();
     private volatile Lance ultimoLance;
     private volatile String motivoDoFim;
+    private volatile Resultado resultado;           // null enquanto não terminou
     private volatile boolean interrompida = false;
+    private volatile int pausaEntreLancesMs = 0;
 
-    private final List<Lance> historico = new ArrayList<>();
+    // Listas seguras para serem lidas pela tela enquanto a partida escreve nelas
+    private final List<Lance> historico = new CopyOnWriteArrayList<>();
+    private final List<String> lancesIngles = new CopyOnWriteArrayList<>();      // "Nf3" (para o PGN)
+    private final List<String> lancesPortugues = new CopyOnWriteArrayList<>();   // "Cf3" (para a tela)
+
     private final Map<String, Integer> repeticoes = new HashMap<>();
     private Ouvinte ouvinte;
-    private int pausaEntreLancesMs = 0;
 
     /** @param mostrar se true, imprime o tabuleiro e os lances no terminal */
     public Partida(Jogador brancas, Jogador pretas, boolean mostrar) {
@@ -72,6 +78,7 @@ public class Partida {
 
             Resultado fim = verificarFim();
             if (fim != null) {
+                resultado = fim;
                 if (mostrar) {
                     System.out.println("\n*** " + motivoDoFim + " ***");
                 }
@@ -90,13 +97,19 @@ public class Partida {
             if (interrompida || lance == null) {
                 break;
             }
+
+            // A notação precisa da posição de ANTES do lance
+            String notacaoIngles = NotacaoAlgebrica.san(tabuleiro, lance, false);
+            String notacaoPortugues = NotacaoAlgebrica.san(tabuleiro, lance, true);
             if (mostrar) {
-                System.out.println(daVez.nome() + " jogou: " + lance + "\n");
+                System.out.println(daVez.nome() + " jogou: " + notacaoPortugues + "\n");
             }
 
             tabuleiro = tabuleiro.aplicar(lance);
             ultimoLance = lance;
             historico.add(lance);
+            lancesIngles.add(notacaoIngles);
+            lancesPortugues.add(notacaoPortugues);
             registrarPosicao();
             avisarOuvinte();
         }
@@ -188,8 +201,18 @@ public class Partida {
         return motivoDoFim;
     }
 
+    /** null enquanto a partida está em andamento (ou se foi interrompida). */
+    public Resultado getResultado() {
+        return resultado;
+    }
+
     public int getNumeroDeLances() {
         return historico.size();
+    }
+
+    /** Cópia da lista de lances em notação algébrica ("Nf3" ou "Cf3"). */
+    public List<String> getLancesEmNotacao(boolean portugues) {
+        return List.copyOf(portugues ? lancesPortugues : lancesIngles);
     }
 
     public Jogador getJogadorDaVez() {

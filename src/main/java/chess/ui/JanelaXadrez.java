@@ -1,6 +1,7 @@
 package chess.ui;
 
 import chess.Partida;
+import chess.Pgn;
 import chess.ia.AvaliadorAgressivo;
 import chess.ia.AvaliadorDefensivo;
 import chess.ia.AvaliadorEquilibrado;
@@ -9,26 +10,33 @@ import chess.ia.IAAlfaBeta;
 import chess.jogadores.Jogador;
 import chess.jogadores.JogadorHumano;
 import chess.modelo.Cor;
-import chess.modelo.Lance;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSlider;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridLayout;
-import java.util.ArrayList;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -57,7 +65,6 @@ public class JanelaXadrez extends JFrame {
     // ===== Estado =====
     private Partida partidaAtual;
     private Thread threadAtual;
-    private final List<String> lancesDaPartida = new ArrayList<>();
     private final Map<String, int[]> placar = new LinkedHashMap<>();   // nome -> {vitórias, empates, derrotas}
 
     public JanelaXadrez() {
@@ -74,6 +81,8 @@ public class JanelaXadrez extends JFrame {
 
         JButton botaoNova = new JButton("Nova partida");
         botaoNova.addActionListener(e -> novaPartida());   // EVENTO: clique no botão
+        JButton botaoPgn = new JButton("Salvar PGN");
+        botaoPgn.addActionListener(e -> salvarPgn());
         velocidade.addChangeListener(e -> {                 // EVENTO: mexeu na barra
             if (partidaAtual != null) {
                 partidaAtual.setPausaEntreLancesMs(velocidade.getValue());
@@ -89,6 +98,7 @@ public class JanelaXadrez extends JFrame {
         linha1.add(new JLabel("   Nível:"));
         linha1.add(comboNivel);
         linha1.add(botaoNova);
+        linha1.add(botaoPgn);
 
         JPanel linha2 = new JPanel(new FlowLayout(FlowLayout.LEFT));
         linha2.add(new JLabel("Pausa entre lances (ms):"));
@@ -162,15 +172,13 @@ public class JanelaXadrez extends JFrame {
         Partida partida = new Partida(brancas, pretas, false);
         partida.setPausaEntreLancesMs(velocidade.getValue());
 
-        // 3) Ouvinte: lê os dados AGORA (na thread da partida) e manda a tela atualizar depois
+        // 3) Ouvinte: copia a lista de lances AGORA (na thread da partida) e manda a tela atualizar depois
         partida.setOuvinte(p -> {
-            int numero = p.getNumeroDeLances();
-            Lance ultimo = p.getUltimoLance();
-            SwingUtilities.invokeLater(() -> atualizarTela(p, numero, ultimo));
+            List<String> lances = p.getLancesEmNotacao(true);
+            SwingUtilities.invokeLater(() -> atualizarTela(p, lances));
         });
 
         partidaAtual = partida;
-        lancesDaPartida.clear();
         textoLances.setText("");
         painel.setPartida(partida);
 
@@ -182,22 +190,17 @@ public class JanelaXadrez extends JFrame {
 
     // ================= Atualização da tela (sempre na EDT) =================
 
-    private void atualizarTela(Partida p, int numeroDeLances, Lance ultimo) {
+    private void atualizarTela(Partida p, List<String> lances) {
         if (p != partidaAtual) {
             return;     // aviso atrasado de uma partida antiga: ignora
         }
         painel.atualizar();
-
-        // Lista de lances
-        if (ultimo != null && numeroDeLances > lancesDaPartida.size()) {
-            lancesDaPartida.add(ultimo.toString());
-            mostrarLances();
-        }
+        mostrarLances(lances);
 
         // Status e fim de jogo
         String fim = p.getMotivoDoFim();
         if (fim != null) {
-            status.setText(fim + "  (" + numeroDeLances + " lances)");
+            status.setText(fim + "  (" + lances.size() + " lances)");
             registrarResultado(p);
             if (repetir.isSelected() && !temHumano(p)) {
                 // Espera 2 segundos e começa outra (o Timer do Swing já roda na EDT)
@@ -217,13 +220,13 @@ public class JanelaXadrez extends JFrame {
         }
     }
 
-    /** Mostra os lances em pares: "1. e2e4   e7e5". */
-    private void mostrarLances() {
+    /** Mostra os lances em pares: "1. e4       e5". */
+    private void mostrarLances(List<String> lances) {
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < lancesDaPartida.size(); i += 2) {
-            String branco = lancesDaPartida.get(i);
-            String preto = (i + 1 < lancesDaPartida.size()) ? lancesDaPartida.get(i + 1) : "";
-            sb.append(String.format("%3d. %-8s %s%n", i / 2 + 1, branco, preto));
+        for (int i = 0; i < lances.size(); i += 2) {
+            String branco = lances.get(i);
+            String preto = (i + 1 < lances.size()) ? lances.get(i + 1) : "";
+            sb.append(String.format("%3d. %-9s %s%n", i / 2 + 1, branco, preto));
         }
         textoLances.setText(sb.toString());
         textoLances.setCaretPosition(textoLances.getDocument().getLength());   // rola até o fim
@@ -233,30 +236,61 @@ public class JanelaXadrez extends JFrame {
         return p.getBrancas() instanceof JogadorHumano || p.getPretas() instanceof JogadorHumano;
     }
 
+    // ================= PGN =================
+
+    /** Abre a janela "Salvar como..." e grava a partida atual num arquivo .pgn. */
+    private void salvarPgn() {
+        if (partidaAtual == null || partidaAtual.getNumeroDeLances() == 0) {
+            JOptionPane.showMessageDialog(this, "Ainda não há lances para salvar.");
+            return;
+        }
+
+        String sugestao = "partida_" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm")) + ".pgn";
+        JFileChooser escolha = new JFileChooser();
+        escolha.setDialogTitle("Salvar partida em PGN");
+        escolha.setFileFilter(new FileNameExtensionFilter("Partidas de xadrez (*.pgn)", "pgn"));
+        escolha.setSelectedFile(new File(sugestao));
+
+        if (escolha.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;     // a pessoa clicou em Cancelar
+        }
+
+        File arquivo = escolha.getSelectedFile();
+        if (!arquivo.getName().toLowerCase().endsWith(".pgn")) {
+            arquivo = new File(arquivo.getParentFile(), arquivo.getName() + ".pgn");
+        }
+
+        try {
+            Files.writeString(arquivo.toPath(), Pgn.gerar(partidaAtual), StandardCharsets.UTF_8);
+            status.setText("Partida salva em " + arquivo.getName());
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(this, "Não foi possível salvar:\n" + ex.getMessage(),
+                    "Erro", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
     // ================= Placar =================
 
     private void registrarResultado(Partida p) {
-        String fim = p.getMotivoDoFim();
-        if (fim.startsWith("Partida interrompida")) {
-            return;     // partida cancelada não conta no placar
+        Partida.Resultado r = p.getResultado();
+        if (r == null) {
+            return;     // partida interrompida não conta no placar
         }
         String nomeB = p.getBrancas().nome() + " [B]";
         String nomeP = p.getPretas().nome() + " [P]";
         int[] b = placar.computeIfAbsent(nomeB, k -> new int[3]);
         int[] pr = placar.computeIfAbsent(nomeP, k -> new int[3]);
 
-        if (fim.startsWith("Xeque-mate")) {
-            boolean venceuBrancas = p.getTabuleiro().getVez() == Cor.PRETO;   // quem levou mate é quem tem a vez
-            if (venceuBrancas) { b[0]++; pr[2]++; } else { pr[0]++; b[2]++; }
-        } else {
-            b[1]++;
-            pr[1]++;
+        switch (r) {
+            case VITORIA_BRANCAS -> { b[0]++; pr[2]++; }
+            case VITORIA_PRETAS -> { pr[0]++; b[2]++; }
+            case EMPATE -> { b[1]++; pr[1]++; }
         }
 
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, int[]> e : placar.entrySet()) {
-            int[] r = e.getValue();
-            sb.append(String.format("%-26s %2d/%2d/%2d%n", e.getKey(), r[0], r[1], r[2]));
+            int[] v = e.getValue();
+            sb.append(String.format("%-26s %2d/%2d/%2d%n", e.getKey(), v[0], v[1], v[2]));
         }
         textoPlacar.setText(sb.toString());
     }
