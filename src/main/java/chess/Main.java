@@ -1,5 +1,7 @@
 package chess;
 
+import chess.ia.AvaliadorAgressivo;
+import chess.ia.AvaliadorDefensivo;
 import chess.ia.AvaliadorMaterial;
 import chess.ia.IAAleatoria;
 import chess.ia.IAAlfaBeta;
@@ -15,8 +17,8 @@ import chess.modelo.Tabuleiro;
 public class Main {
     public static void main(String[] args) {
         // ===== Escolha aqui quem joga! =====
-        Jogador brancas = new IAAlfaBeta(new AvaliadorMaterial(), 4);
-        Jogador pretas = new IAMinimax(new AvaliadorMaterial(), 3);
+        Jogador brancas = new IAAlfaBeta(new AvaliadorAgressivo(), 4);
+        Jogador pretas = new IAAlfaBeta(new AvaliadorDefensivo(), 4);
 
         Tabuleiro t = Tabuleiro.posicaoInicial();
         int numeroLance = 1;
@@ -27,8 +29,9 @@ public class Main {
             // Fim de jogo?
             if (GeradorLances.legais(t).isEmpty()) {
                 if (GeradorLances.emXeque(t)) {
-                    Jogador vencedor = (t.getVez() == Cor.BRANCO) ? pretas : brancas;
-                    System.out.println("XEQUE-MATE! Vitória de: " + vencedor.nome());
+                    Cor vencedora = t.getVez().oposta();
+                    System.out.println("XEQUE-MATE! Vitória das " + vencedora
+                            + " (" + (vencedora == Cor.BRANCO ? "Agressiva" : "Defensiva") + ")");
                 } else {
                     System.out.println("Afogamento: empate!");
                 }
@@ -46,7 +49,7 @@ public class Main {
             // Quem joga agora? A partida não sabe (nem precisa saber) se é humano ou IA!
             Jogador daVez = (t.getVez() == Cor.BRANCO) ? brancas : pretas;
             Lance lance = daVez.escolherLance(t);
-            System.out.println(daVez.nome() + " jogou: " + lance + "\n");
+            System.out.println(daVez.nome() + " (" + t.getVez() + ") jogou: " + lance + "\n");
 
             t = t.aplicar(lance);
             if (t.getVez() == Cor.BRANCO) {
