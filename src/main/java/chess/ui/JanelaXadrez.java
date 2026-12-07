@@ -3,64 +3,262 @@ package chess.ui;
 import chess.Partida;
 import chess.ia.AvaliadorAgressivo;
 import chess.ia.AvaliadorDefensivo;
+import chess.ia.AvaliadorEquilibrado;
+import chess.ia.IAAleatoria;
 import chess.ia.IAAlfaBeta;
 import chess.jogadores.Jogador;
-import chess.modelo.Tabuleiro;
+import chess.jogadores.JogadorHumano;
+import chess.modelo.Cor;
+import chess.modelo.Lance;
 
 import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JSlider;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.GridLayout;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
-/** A janela principal do jogo. */
+/** A janela principal: menu de configuração, tabuleiro, lista de lances e placar. */
 public class JanelaXadrez extends JFrame {
 
-    private final PainelTabuleiro painel = new PainelTabuleiro(Tabuleiro.posicaoInicial());
-    private final JLabel status = new JLabel("Começando...");
+    private static final String[] TIPOS = {
+            "Humano", "IA Equilibrada", "IA Agressiva", "IA Defensiva", "IA Aleatória"
+    };
+    private static final String[] NIVEIS = {
+            "Fácil (2 lances)", "Médio (3 lances)", "Difícil (4 lances)"
+    };
+
+    // ===== Componentes =====
+    private final JComboBox<String> comboBrancas = new JComboBox<>(TIPOS);
+    private final JComboBox<String> comboPretas = new JComboBox<>(TIPOS);
+    private final JComboBox<String> comboNivel = new JComboBox<>(NIVEIS);
+    private final JSlider velocidade = new JSlider(0, 2000, 500);
+    private final JCheckBox repetir = new JCheckBox("Repetir automaticamente (IA × IA)");
+    private final PainelTabuleiro painel = new PainelTabuleiro();
+    private final JTextArea textoLances = new JTextArea();
+    private final JTextArea textoPlacar = new JTextArea();
+    private final JLabel status = new JLabel(" ");
+
+    // ===== Estado =====
+    private Partida partidaAtual;
+    private Thread threadAtual;
+    private final List<String> lancesDaPartida = new ArrayList<>();
+    private final Map<String, int[]> placar = new LinkedHashMap<>();   // nome -> {vitórias, empates, derrotas}
 
     public JanelaXadrez() {
         super("Xadrez — Humanos e IAs");
+        montarTela();
+        novaPartida();
+    }
 
+    // ================= Montagem da tela =================
+
+    private void montarTela() {
+        comboPretas.setSelectedItem("IA Equilibrada");
+        comboNivel.setSelectedIndex(1);
+
+        JButton botaoNova = new JButton("Nova partida");
+        botaoNova.addActionListener(e -> novaPartida());   // EVENTO: clique no botão
+        velocidade.addChangeListener(e -> {                 // EVENTO: mexeu na barra
+            if (partidaAtual != null) {
+                partidaAtual.setPausaEntreLancesMs(velocidade.getValue());
+            }
+        });
+
+        // --- Topo: duas linhas de configurações ---
+        JPanel linha1 = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        linha1.add(new JLabel("Brancas:"));
+        linha1.add(comboBrancas);
+        linha1.add(new JLabel("   Pretas:"));
+        linha1.add(comboPretas);
+        linha1.add(new JLabel("   Nível:"));
+        linha1.add(comboNivel);
+        linha1.add(botaoNova);
+
+        JPanel linha2 = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        linha2.add(new JLabel("Pausa entre lances (ms):"));
+        velocidade.setMajorTickSpacing(500);
+        velocidade.setPaintTicks(true);
+        velocidade.setPaintLabels(true);
+        linha2.add(velocidade);
+        linha2.add(repetir);
+
+        JPanel topo = new JPanel(new GridLayout(2, 1));
+        topo.add(linha1);
+        topo.add(linha2);
+
+        // --- Lateral: lances + placar ---
+        textoLances.setEditable(false);
+        textoLances.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 14));
+        textoPlacar.setEditable(false);
+        textoPlacar.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+
+        JScrollPane rolagemLances = new JScrollPane(textoLances);
+        rolagemLances.setBorder(BorderFactory.createTitledBorder("Lances"));
+        JScrollPane rolagemPlacar = new JScrollPane(textoPlacar);
+        rolagemPlacar.setBorder(BorderFactory.createTitledBorder("Placar (V / E / D)"));
+        rolagemPlacar.setPreferredSize(new Dimension(300, 180));
+
+        JPanel lateral = new JPanel(new BorderLayout(5, 5));
+        lateral.add(rolagemLances, BorderLayout.CENTER);
+        lateral.add(rolagemPlacar, BorderLayout.SOUTH);
+        lateral.setPreferredSize(new Dimension(310, 640));
+
+        // --- Rodapé: status ---
         status.setFont(status.getFont().deriveFont(Font.BOLD, 16f));
         status.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
 
+        // --- Junta tudo ---
         setLayout(new BorderLayout());
-        add(painel, BorderLayout.CENTER);     // tabuleiro no meio
-        add(status, BorderLayout.SOUTH);      // texto de status embaixo
+        add(topo, BorderLayout.NORTH);
+        add(painel, BorderLayout.CENTER);
+        add(lateral, BorderLayout.EAST);
+        add(status, BorderLayout.SOUTH);
 
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         pack();
         setLocationRelativeTo(null);
-
-        iniciarPartida();
     }
 
-    private void iniciarPartida() {
-        Jogador brancas = new IAAlfaBeta(new AvaliadorAgressivo(), 3).silenciosa();
-        Jogador pretas = new IAAlfaBeta(new AvaliadorDefensivo(), 3).silenciosa();
+    // ================= Partidas =================
 
+    /** "Fábrica" de jogadores: transforma a opção escolhida na lista num objeto Jogador. */
+    private Jogador criarJogador(String tipo) {
+        int profundidade = comboNivel.getSelectedIndex() + 2;   // Fácil=2, Médio=3, Difícil=4
+        return switch (tipo) {
+            case "Humano" -> new JogadorHumano();
+            case "IA Agressiva" -> new IAAlfaBeta(new AvaliadorAgressivo(), profundidade).silenciosa();
+            case "IA Defensiva" -> new IAAlfaBeta(new AvaliadorDefensivo(), profundidade).silenciosa();
+            case "IA Aleatória" -> new IAAleatoria();
+            default -> new IAAlfaBeta(new AvaliadorEquilibrado(), profundidade).silenciosa();
+        };
+    }
+
+    private void novaPartida() {
+        // 1) Para a partida anterior, se houver
+        if (partidaAtual != null) {
+            partidaAtual.parar();
+            threadAtual.interrupt();     // acorda quem estiver esperando (ex.: humano esperando clique)
+        }
+
+        // 2) Cria a nova
+        Jogador brancas = criarJogador((String) comboBrancas.getSelectedItem());
+        Jogador pretas = criarJogador((String) comboPretas.getSelectedItem());
         Partida partida = new Partida(brancas, pretas, false);
-        partida.setPausaEntreLancesMs(400);
+        partida.setPausaEntreLancesMs(velocidade.getValue());
 
-        // A partida (em outra thread) avisa a cada lance; a atualização da tela vai para a EDT
-        partida.setOuvinte(p -> SwingUtilities.invokeLater(() -> atualizarTela(p)));
+        // 3) Ouvinte: lê os dados AGORA (na thread da partida) e manda a tela atualizar depois
+        partida.setOuvinte(p -> {
+            int numero = p.getNumeroDeLances();
+            Lance ultimo = p.getUltimoLance();
+            SwingUtilities.invokeLater(() -> atualizarTela(p, numero, ultimo));
+        });
 
-        Thread thread = new Thread(partida::jogar);
-        thread.setDaemon(true);       // não impede o programa de fechar
-        thread.start();
+        partidaAtual = partida;
+        lancesDaPartida.clear();
+        textoLances.setText("");
+        painel.setPartida(partida);
+
+        // 4) Dispara a partida em segundo plano
+        threadAtual = new Thread(partida::jogar);
+        threadAtual.setDaemon(true);
+        threadAtual.start();
     }
 
-    /** Roda SEMPRE na EDT (a thread da tela). */
-    private void atualizarTela(Partida p) {
-        painel.setTabuleiro(p.getTabuleiro(), p.getUltimoLance());
+    // ================= Atualização da tela (sempre na EDT) =================
 
-        if (p.getMotivoDoFim() != null) {
-            status.setText(p.getMotivoDoFim() + "  (" + p.getNumeroDeLances() + " lances)");
+    private void atualizarTela(Partida p, int numeroDeLances, Lance ultimo) {
+        if (p != partidaAtual) {
+            return;     // aviso atrasado de uma partida antiga: ignora
+        }
+        painel.atualizar();
+
+        // Lista de lances
+        if (ultimo != null && numeroDeLances > lancesDaPartida.size()) {
+            lancesDaPartida.add(ultimo.toString());
+            mostrarLances();
+        }
+
+        // Status e fim de jogo
+        String fim = p.getMotivoDoFim();
+        if (fim != null) {
+            status.setText(fim + "  (" + numeroDeLances + " lances)");
+            registrarResultado(p);
+            if (repetir.isSelected() && !temHumano(p)) {
+                // Espera 2 segundos e começa outra (o Timer do Swing já roda na EDT)
+                Timer espera = new Timer(2000, e -> {
+                    if (partidaAtual == p) {
+                        novaPartida();
+                    }
+                });
+                espera.setRepeats(false);
+                espera.start();
+            }
+        } else if (p.getJogadorDaVez() instanceof JogadorHumano) {
+            boolean brancas = p.getTabuleiro().getVez() == Cor.BRANCO;
+            status.setText("Sua vez! Clique numa peça " + (brancas ? "branca" : "preta"));
         } else {
             status.setText("Vez de: " + p.getJogadorDaVez().nome() + " — pensando...");
         }
+    }
+
+    /** Mostra os lances em pares: "1. e2e4   e7e5". */
+    private void mostrarLances() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < lancesDaPartida.size(); i += 2) {
+            String branco = lancesDaPartida.get(i);
+            String preto = (i + 1 < lancesDaPartida.size()) ? lancesDaPartida.get(i + 1) : "";
+            sb.append(String.format("%3d. %-8s %s%n", i / 2 + 1, branco, preto));
+        }
+        textoLances.setText(sb.toString());
+        textoLances.setCaretPosition(textoLances.getDocument().getLength());   // rola até o fim
+    }
+
+    private boolean temHumano(Partida p) {
+        return p.getBrancas() instanceof JogadorHumano || p.getPretas() instanceof JogadorHumano;
+    }
+
+    // ================= Placar =================
+
+    private void registrarResultado(Partida p) {
+        String fim = p.getMotivoDoFim();
+        if (fim.startsWith("Partida interrompida")) {
+            return;     // partida cancelada não conta no placar
+        }
+        String nomeB = p.getBrancas().nome() + " [B]";
+        String nomeP = p.getPretas().nome() + " [P]";
+        int[] b = placar.computeIfAbsent(nomeB, k -> new int[3]);
+        int[] pr = placar.computeIfAbsent(nomeP, k -> new int[3]);
+
+        if (fim.startsWith("Xeque-mate")) {
+            boolean venceuBrancas = p.getTabuleiro().getVez() == Cor.PRETO;   // quem levou mate é quem tem a vez
+            if (venceuBrancas) { b[0]++; pr[2]++; } else { pr[0]++; b[2]++; }
+        } else {
+            b[1]++;
+            pr[1]++;
+        }
+
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, int[]> e : placar.entrySet()) {
+            int[] r = e.getValue();
+            sb.append(String.format("%-26s %2d / %2d / %2d%n", e.getKey(), r[0], r[1], r[2]));
+        }
+        textoPlacar.setText(sb.toString());
     }
 
     public static void main(String[] args) {

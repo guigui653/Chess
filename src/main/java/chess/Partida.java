@@ -87,7 +87,7 @@ public class Partida {
             long inicio = System.currentTimeMillis();
             Lance lance = daVez.escolherLance(tabuleiro);
             esperarRestoDaPausa(inicio);
-            if (interrompida) {
+            if (interrompida || lance == null) {
                 break;
             }
             if (mostrar) {
@@ -194,5 +194,13 @@ public class Partida {
 
     public Jogador getJogadorDaVez() {
         return (tabuleiro.getVez() == Cor.BRANCO) ? brancas : pretas;
+    }
+
+    public Jogador getBrancas() {
+        return brancas;
+    }
+
+    public Jogador getPretas() {
+        return pretas;
     }
 }
