@@ -1,32 +1,53 @@
 package chess;
 
+import chess.ia.IAAleatoria;
+import chess.jogadores.Jogador;
+import chess.jogadores.JogadorTerminal;
+import chess.modelo.Cor;
 import chess.modelo.GeradorLances;
 import chess.modelo.Lance;
 import chess.modelo.Tabuleiro;
 
 public class Main {
     public static void main(String[] args) {
-        System.out.println("===== ROQUE =====");
-        jogar("e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "e1g1");
+        // ===== Escolha aqui quem joga! =====
+        Jogador brancas = new JogadorTerminal();
+        Jogador pretas = new IAAleatoria();
 
-        System.out.println("\n===== EN PASSANT =====");
-        jogar("e2e4", "a7a6", "e4e5", "d7d5", "e5d6");
-
-        System.out.println("\n===== PROMOÇÃO =====");
-        jogar("a2a4", "b7b5", "a4b5", "a7a6", "b5a6", "c8b7", "a6b7", "b8c6", "b7a8d");
-    }
-
-    /** Joga uma sequência de lances, conferindo se cada um é legal, e imprime o resultado. */
-    private static void jogar(String... lances) {
         Tabuleiro t = Tabuleiro.posicaoInicial();
-        for (String texto : lances) {
-            Lance lance = Lance.deTexto(texto);
-            if (!GeradorLances.legais(t).contains(lance)) {
-                System.out.println("ILEGAL: " + texto);
-                return;
+        int numeroLance = 1;
+
+        while (true) {
+            t.imprimir();
+
+            // Fim de jogo?
+            if (GeradorLances.legais(t).isEmpty()) {
+                if (GeradorLances.emXeque(t)) {
+                    Jogador vencedor = (t.getVez() == Cor.BRANCO) ? pretas : brancas;
+                    System.out.println("XEQUE-MATE! Vitória de: " + vencedor.nome());
+                } else {
+                    System.out.println("Afogamento: empate!");
+                }
+                break;
             }
+            if (numeroLance > 200) {
+                System.out.println("Limite de 200 lances: empate.");
+                break;
+            }
+
+            if (GeradorLances.emXeque(t)) {
+                System.out.println(">>> XEQUE! <<<");
+            }
+
+            // Quem joga agora? A partida não sabe (nem precisa saber) se é humano ou IA!
+            Jogador daVez = (t.getVez() == Cor.BRANCO) ? brancas : pretas;
+            Lance lance = daVez.escolherLance(t);
+            System.out.println(daVez.nome() + " jogou: " + lance + "\n");
+
             t = t.aplicar(lance);
+            if (t.getVez() == Cor.BRANCO) {
+                numeroLance++;
+            }
         }
-        t.imprimir();
     }
 }
