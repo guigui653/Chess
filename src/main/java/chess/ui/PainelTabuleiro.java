@@ -1,6 +1,8 @@
 package chess.ui;
 
 import chess.modelo.Cor;
+import chess.modelo.GeradorLances;
+import chess.modelo.Lance;
 import chess.modelo.Peca;
 import chess.modelo.Tabuleiro;
 
@@ -20,17 +22,21 @@ public class PainelTabuleiro extends JPanel {
 
     private static final Color CASA_CLARA = new Color(240, 217, 181);
     private static final Color CASA_ESCURA = new Color(181, 136, 99);
+    private static final Color DESTAQUE_LANCE = new Color(205, 210, 106, 170);   // amarelado, semitransparente
+    private static final Color DESTAQUE_XEQUE = new Color(230, 60, 60, 180);     // vermelho
 
     private Tabuleiro tabuleiro;
+    private Lance ultimoLance;
 
     public PainelTabuleiro(Tabuleiro tabuleiro) {
         this.tabuleiro = tabuleiro;
         setPreferredSize(new Dimension(640, 640));   // tamanho inicial desejado
     }
 
-    /** Troca a posição mostrada e pede para redesenhar. */
-    public void setTabuleiro(Tabuleiro tabuleiro) {
+    /** Troca a posição mostrada (e o lance a destacar) e pede para redesenhar. */
+    public void setTabuleiro(Tabuleiro tabuleiro, Lance ultimoLance) {
         this.tabuleiro = tabuleiro;
+        this.ultimoLance = ultimoLance;
         repaint();
     }
 
@@ -46,6 +52,7 @@ public class PainelTabuleiro extends JPanel {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
         desenharCasas(g);
+        desenharDestaques(g);
         desenharCoordenadas(g);
         desenharPecas(g);
     }
@@ -61,6 +68,22 @@ public class PainelTabuleiro extends JPanel {
                 g.fillRect(x, y, lado, lado);
             }
         }
+    }
+
+    private void desenharDestaques(Graphics2D g) {
+        if (ultimoLance != null) {
+            pintarCasa(g, ultimoLance.de(), DESTAQUE_LANCE);
+            pintarCasa(g, ultimoLance.para(), DESTAQUE_LANCE);
+        }
+        if (GeradorLances.emXeque(tabuleiro)) {
+            pintarCasa(g, tabuleiro.casaDoRei(tabuleiro.getVez()), DESTAQUE_XEQUE);
+        }
+    }
+
+    private void pintarCasa(Graphics2D g, int casa, Color cor) {
+        int lado = lado();
+        g.setColor(cor);
+        g.fillRect(Tabuleiro.coluna(casa) * lado, (7 - Tabuleiro.linha(casa)) * lado, lado, lado);
     }
 
     private void desenharCoordenadas(Graphics2D g) {

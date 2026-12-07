@@ -19,27 +19,53 @@ public class Partida {
     /** Os três resultados possíveis de uma partida de xadrez. */
     public enum Resultado { VITORIA_BRANCAS, VITORIA_PRETAS, EMPATE }
 
+    /** Quem quiser ser avisado a cada mudança (ex.: a janela) implementa esta interface. */
+    public interface Ouvinte {
+        void aoAtualizar(Partida partida);
+    }
+
     private final Jogador brancas;
     private final Jogador pretas;
     private final boolean mostrar;
 
-    private Tabuleiro tabuleiro = Tabuleiro.posicaoInicial();
+    // "volatile": estes campos são lidos por OUTRA thread (a da tela)
+    private volatile Tabuleiro tabuleiro = Tabuleiro.posicaoInicial();
+    private volatile Lance ultimoLance;
+    private volatile String motivoDoFim;
+    private volatile boolean interrompida = false;
+
     private final List<Lance> historico = new ArrayList<>();
     private final Map<String, Integer> repeticoes = new HashMap<>();
-    private String motivoDoFim;
+    private Ouvinte ouvinte;
+    private int pausaEntreLancesMs = 0;
 
-    /** @param mostrar se true, imprime o tabuleiro e os lances; se false, joga em silêncio */
+    /** @param mostrar se true, imprime o tabuleiro e os lances no terminal */
     public Partida(Jogador brancas, Jogador pretas, boolean mostrar) {
         this.brancas = brancas;
         this.pretas = pretas;
         this.mostrar = mostrar;
     }
 
-    /** Joga a partida inteira e devolve o resultado. */
+    public void setOuvinte(Ouvinte ouvinte) {
+        this.ouvinte = ouvinte;
+    }
+
+    /** Tempo mínimo entre um lance e outro, para dar tempo de assistir. */
+    public void setPausaEntreLancesMs(int ms) {
+        this.pausaEntreLancesMs = ms;
+    }
+
+    /** Pede para a partida parar no próximo lance. */
+    public void parar() {
+        interrompida = true;
+    }
+
+    /** Joga a partida inteira e devolve o resultado (ou null, se foi interrompida). */
     public Resultado jogar() {
         registrarPosicao();
+        avisarOuvinte();
 
-        while (true) {
+        while (!interrompida) {
             if (mostrar) {
                 tabuleiro.imprimir();
             }
@@ -49,6 +75,7 @@ public class Partida {
                 if (mostrar) {
                     System.out.println("\n*** " + motivoDoFim + " ***");
                 }
+                avisarOuvinte();
                 return fim;
             }
 
@@ -57,14 +84,42 @@ public class Partida {
             }
 
             Jogador daVez = (tabuleiro.getVez() == Cor.BRANCO) ? brancas : pretas;
+            long inicio = System.currentTimeMillis();
             Lance lance = daVez.escolherLance(tabuleiro);
+            esperarRestoDaPausa(inicio);
+            if (interrompida) {
+                break;
+            }
             if (mostrar) {
                 System.out.println(daVez.nome() + " jogou: " + lance + "\n");
             }
 
             tabuleiro = tabuleiro.aplicar(lance);
+            ultimoLance = lance;
             historico.add(lance);
             registrarPosicao();
+            avisarOuvinte();
+        }
+
+        motivoDoFim = "Partida interrompida";
+        return null;
+    }
+
+    /** Se a IA pensou mais rápido que a pausa, espera o tempo que falta. */
+    private void esperarRestoDaPausa(long inicio) {
+        long falta = pausaEntreLancesMs - (System.currentTimeMillis() - inicio);
+        if (falta > 0) {
+            try {
+                Thread.sleep(falta);
+            } catch (InterruptedException e) {
+                interrompida = true;
+            }
+        }
+    }
+
+    private void avisarOuvinte() {
+        if (ouvinte != null) {
+            ouvinte.aoAtualizar(this);
         }
     }
 
@@ -120,11 +175,24 @@ public class Partida {
 
     // ================= Consultas =================
 
+    public Tabuleiro getTabuleiro() {
+        return tabuleiro;
+    }
+
+    public Lance getUltimoLance() {
+        return ultimoLance;
+    }
+
+    /** null enquanto a partida está em andamento. */
     public String getMotivoDoFim() {
         return motivoDoFim;
     }
 
     public int getNumeroDeLances() {
         return historico.size();
+    }
+
+    public Jogador getJogadorDaVez() {
+        return (tabuleiro.getVez() == Cor.BRANCO) ? brancas : pretas;
     }
 }
