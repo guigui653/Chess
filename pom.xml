@@ -18,6 +18,13 @@
 
     <!-- Bibliotecas externas que o projeto usa -->
     <dependencies>
+        <!-- Tema visual moderno para o Swing -->
+        <dependency>
+            <groupId>com.formdev</groupId>
+            <artifactId>flatlaf</artifactId>
+            <version>3.5.4</version>
+        </dependency>
+
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
@@ -36,18 +43,27 @@
                 <version>3.5.2</version>
             </plugin>
 
-            <!-- Plugin que monta o .jar: aqui dizemos qual classe abre quando o .jar é executado -->
+            <!-- Gera um .jar "gordo": nosso código + bibliotecas (FlatLaf), pronto para 2 cliques -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-jar-plugin</artifactId>
-                <version>3.4.2</version>
-                <configuration>
-                    <archive>
-                        <manifest>
-                            <mainClass>chess.ui.JanelaXadrez</mainClass>
-                        </manifest>
-                    </archive>
-                </configuration>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.6.0</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <transformers>
+                                <!-- Diz qual classe abre quando o .jar é executado -->
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>chess.ui.JanelaXadrez</mainClass>
+                                </transformer>
+                            </transformers>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

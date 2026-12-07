@@ -262,6 +262,15 @@ public class JanelaXadrez extends JFrame {
     }
 
     public static void main(String[] args) {
+        // Tema escuro moderno + alguns ajustes finos de estilo
+        com.formdev.flatlaf.FlatDarkLaf.setup();
+        javax.swing.UIManager.put("Button.arc", 12);              // botões arredondados
+        javax.swing.UIManager.put("Component.arc", 12);           // listas e campos arredondados
+        javax.swing.UIManager.put("ScrollBar.thumbArc", 999);     // barra de rolagem em "pílula"
+        javax.swing.UIManager.put("ScrollBar.width", 10);
+        javax.swing.UIManager.put("TitlePane.unifiedBackground", true);
+        javax.swing.UIManager.put("defaultFont", new Font("Segoe UI", Font.PLAIN, 14));
+
         SwingUtilities.invokeLater(() -> new JanelaXadrez().setVisible(true));
     }
 }

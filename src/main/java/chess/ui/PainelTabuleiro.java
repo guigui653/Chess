@@ -27,8 +27,8 @@ import java.util.List;
 /** Área da janela que desenha o tabuleiro e recebe os cliques do jogador humano. */
 public class PainelTabuleiro extends JPanel {
 
-    private static final Color CASA_CLARA = new Color(240, 217, 181);
-    private static final Color CASA_ESCURA = new Color(181, 136, 99);
+    private static final Color CASA_CLARA = new Color(238, 238, 210);   // creme
+    private static final Color CASA_ESCURA = new Color(118, 150, 86);    // verde-oliva
     private static final Color DESTAQUE_LANCE = new Color(205, 210, 106, 170);
     private static final Color DESTAQUE_XEQUE = new Color(230, 60, 60, 180);
     private static final Color DESTAQUE_SELECAO = new Color(100, 160, 230, 170);
