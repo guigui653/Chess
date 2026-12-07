@@ -22,6 +22,7 @@ public class IAAlfaBeta implements Jogador {
     private final Avaliador avaliador;
     private final int profundidade;
     private final boolean embaralhar;
+    private boolean mostrarDetalhes = true;
     private long posicoesAnalisadas;
 
     public IAAlfaBeta(Avaliador avaliador, int profundidade) {
@@ -33,6 +34,12 @@ public class IAAlfaBeta implements Jogador {
         this.avaliador = avaliador;
         this.profundidade = profundidade;
         this.embaralhar = embaralhar;
+    }
+
+    /** Para de imprimir as estatísticas de cada lance. Devolve a própria IA (para encadear). */
+    public IAAlfaBeta silenciosa() {
+        this.mostrarDetalhes = false;
+        return this;
     }
 
     @Override
@@ -60,9 +67,11 @@ public class IAAlfaBeta implements Jogador {
             }
         }
 
-        long tempo = System.currentTimeMillis() - inicio;
-        System.out.println("[" + nome() + "] analisou " + posicoesAnalisadas
-                + " posições em " + tempo + " ms (nota: " + alfa + ")");
+        if (mostrarDetalhes) {
+            long tempo = System.currentTimeMillis() - inicio;
+            System.out.println("[" + nome() + "] analisou " + posicoesAnalisadas
+                    + " posições em " + tempo + " ms (nota: " + alfa + ")");
+        }
         return melhorLance;
     }
 
@@ -125,6 +134,6 @@ public class IAAlfaBeta implements Jogador {
 
     @Override
     public String nome() {
-        return "IA Alfa-Beta (" + profundidade + ")";
+        return avaliador.nome() + " (prof. " + profundidade + ")";
     }
 }

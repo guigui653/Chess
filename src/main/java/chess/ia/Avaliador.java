@@ -9,5 +9,11 @@ import chess.modelo.Tabuleiro;
  * É aqui que mora a "personalidade" de cada IA.
  */
 public interface Avaliador {
+
     int avaliar(Tabuleiro tabuleiro, Cor minhaCor);
+
+    /** Nome da personalidade. Ex.: AvaliadorAgressivo -> "Agressivo". */
+    default String nome() {
+        return getClass().getSimpleName().replace("Avaliador", "");
+    }
 }

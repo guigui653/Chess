@@ -11,6 +11,7 @@ public class Tabuleiro {
     private boolean roqueCurtoPreto = true;    // rei e torre de h8 nunca se mexeram
     private boolean roqueLongoPreto = true;    // rei e torre de a8 nunca se mexeram
     private int enPassant = -1;                // casa "pulada" por um peão no último lance; -1 = nenhuma
+    private int meiosLancesSemProgresso = 0;   // para a regra dos 50 lances
 
     /** Privado: tabuleiros só são criados por posicaoInicial(), deFen() ou por cópia. */
     private Tabuleiro() {
@@ -115,6 +116,11 @@ public class Tabuleiro {
         // Parte 4: casa de en passant
         t.enPassant = partes[3].equals("-") ? -1 : casaPorNome(partes[3]);
 
+        // Parte 5 (opcional): contador da regra dos 50 lances
+        if (partes.length > 4) {
+            t.meiosLancesSemProgresso = Integer.parseInt(partes[4]);
+        }
+
         return t;
     }
 
@@ -142,6 +148,11 @@ public class Tabuleiro {
         return cor == Cor.BRANCO ? roqueLongoBranco : roqueLongoPreto;
     }
 
+    /** Meios-lances seguidos sem captura e sem movimento de peão (100 = empate). */
+    public int getMeiosLancesSemProgresso() {
+        return meiosLancesSemProgresso;
+    }
+
     /** Em qual casa está o rei desta cor? */
     public int casaDoRei(Cor cor) {
         for (int i = 0; i < 64; i++) {
@@ -153,6 +164,24 @@ public class Tabuleiro {
         throw new IllegalStateException("Não existe rei " + cor + " no tabuleiro!");
     }
 
+    /**
+     * "Impressão digital" da posição: duas posições são iguais se as peças, a vez,
+     * os direitos de roque e o en passant forem iguais. Usado na repetição tripla.
+     */
+    public String chavePosicao() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 64; i++) {
+            sb.append(casas[i] == null ? "." : casas[i].simbolo());
+        }
+        sb.append(vez == Cor.BRANCO ? 'w' : 'b');
+        sb.append(roqueCurtoBranco ? 'K' : '-');
+        sb.append(roqueLongoBranco ? 'Q' : '-');
+        sb.append(roqueCurtoPreto ? 'k' : '-');
+        sb.append(roqueLongoPreto ? 'q' : '-');
+        sb.append(enPassant);
+        return sb.toString();
+    }
+
     // ================= Jogadas =================
 
     /** Devolve um NOVO tabuleiro com o lance aplicado. Este aqui não muda. */
@@ -161,6 +190,10 @@ public class Tabuleiro {
         int de = lance.de();
         int para = lance.para();
         Peca peca = casas[de];
+
+        // 0) Regra dos 50 lances: zera se houve captura ou movimento de peão
+        boolean houveProgresso = peca.tipo() == TipoPeca.PEAO || casas[para] != null;
+        novo.meiosLancesSemProgresso = houveProgresso ? 0 : meiosLancesSemProgresso + 1;
 
         // 1) Movimento básico (captura o que estiver no destino)
         novo.casas[para] = peca;
@@ -226,6 +259,7 @@ public class Tabuleiro {
         t.roqueCurtoPreto = roqueCurtoPreto;
         t.roqueLongoPreto = roqueLongoPreto;
         t.enPassant = enPassant;
+        t.meiosLancesSemProgresso = meiosLancesSemProgresso;
         return t;
     }
 
