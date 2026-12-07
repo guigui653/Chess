@@ -5,6 +5,13 @@ public class Tabuleiro {
     private final Peca[] casas = new Peca[64];
     private Cor vez = Cor.BRANCO;
 
+    // "Memória" da partida, necessária para os lances especiais
+    private boolean roqueCurtoBranco = true;   // rei e torre de h1 nunca se mexeram
+    private boolean roqueLongoBranco = true;   // rei e torre de a1 nunca se mexeram
+    private boolean roqueCurtoPreto = true;    // rei e torre de h8 nunca se mexeram
+    private boolean roqueLongoPreto = true;    // rei e torre de a8 nunca se mexeram
+    private int enPassant = -1;                // casa "pulada" por um peão no último lance; -1 = nenhuma
+
     /** Privado: tabuleiros só são criados por posicaoInicial() ou por cópia. */
     private Tabuleiro() {
     }
@@ -73,6 +80,19 @@ public class Tabuleiro {
         return vez;
     }
 
+    /** Casa onde um peão pode capturar "en passant" agora, ou -1. */
+    public int getEnPassant() {
+        return enPassant;
+    }
+
+    public boolean podeRoqueCurto(Cor cor) {
+        return cor == Cor.BRANCO ? roqueCurtoBranco : roqueCurtoPreto;
+    }
+
+    public boolean podeRoqueLongo(Cor cor) {
+        return cor == Cor.BRANCO ? roqueLongoBranco : roqueLongoPreto;
+    }
+
     /** Em qual casa está o rei desta cor? */
     public int casaDoRei(Cor cor) {
         for (int i = 0; i < 64; i++) {
@@ -89,9 +109,62 @@ public class Tabuleiro {
     /** Devolve um NOVO tabuleiro com o lance aplicado. Este aqui não muda. */
     public Tabuleiro aplicar(Lance lance) {
         Tabuleiro novo = copia();
-        novo.casas[lance.para()] = novo.casas[lance.de()]; // peça vai pro destino (captura o que estiver lá)
-        novo.casas[lance.de()] = null;                     // origem fica vazia
-        novo.vez = vez.oposta();                           // passa a vez
+        int de = lance.de();
+        int para = lance.para();
+        Peca peca = casas[de];
+
+        // 1) Movimento básico (captura o que estiver no destino)
+        novo.casas[para] = peca;
+        novo.casas[de] = null;
+
+        if (peca.tipo() == TipoPeca.PEAO) {
+            // 2) En passant: o peão capturado está ATRÁS da casa de destino
+            if (para == enPassant) {
+                int casaDoCapturado = para - 8 * peca.cor().direcaoPeao();
+                novo.casas[casaDoCapturado] = null;
+            }
+            // 3) Promoção: chegou na última fileira
+            int ultimaLinha = (peca.cor() == Cor.BRANCO) ? 7 : 0;
+            if (linha(para) == ultimaLinha) {
+                TipoPeca escolhida = (lance.promocao() != null) ? lance.promocao() : TipoPeca.DAMA;
+                novo.casas[para] = new Peca(escolhida, peca.cor());
+            }
+        }
+
+        // 4) Roque: o rei andou duas casas, então a torre pula pro outro lado
+        if (peca.tipo() == TipoPeca.REI && Math.abs(coluna(para) - coluna(de)) == 2) {
+            int lin = linha(de);
+            if (coluna(para) == 6) {                       // roque curto: torre h -> f
+                novo.casas[casa(5, lin)] = novo.casas[casa(7, lin)];
+                novo.casas[casa(7, lin)] = null;
+            } else {                                       // roque longo: torre a -> d
+                novo.casas[casa(3, lin)] = novo.casas[casa(0, lin)];
+                novo.casas[casa(0, lin)] = null;
+            }
+        }
+
+        // 5) Atualiza a "memória" do en passant: só vale no lance seguinte
+        boolean andouDuas = peca.tipo() == TipoPeca.PEAO && Math.abs(para - de) == 16;
+        novo.enPassant = andouDuas ? (de + para) / 2 : -1;
+
+        // 6) Direitos de roque: perdidos se o rei ou a torre saem do lugar (ou a torre é capturada)
+        if (peca.tipo() == TipoPeca.REI) {
+            if (peca.cor() == Cor.BRANCO) {
+                novo.roqueCurtoBranco = false;
+                novo.roqueLongoBranco = false;
+            } else {
+                novo.roqueCurtoPreto = false;
+                novo.roqueLongoPreto = false;
+            }
+        }
+        for (int c : new int[]{de, para}) {
+            if (c == casa(0, 0)) novo.roqueLongoBranco = false;   // a1
+            if (c == casa(7, 0)) novo.roqueCurtoBranco = false;   // h1
+            if (c == casa(0, 7)) novo.roqueLongoPreto = false;    // a8
+            if (c == casa(7, 7)) novo.roqueCurtoPreto = false;    // h8
+        }
+
+        novo.vez = vez.oposta();
         return novo;
     }
 
@@ -99,6 +172,11 @@ public class Tabuleiro {
         Tabuleiro t = new Tabuleiro();
         System.arraycopy(casas, 0, t.casas, 0, 64);
         t.vez = vez;
+        t.roqueCurtoBranco = roqueCurtoBranco;
+        t.roqueLongoBranco = roqueLongoBranco;
+        t.roqueCurtoPreto = roqueCurtoPreto;
+        t.roqueLongoPreto = roqueLongoPreto;
+        t.enPassant = enPassant;
         return t;
     }
 

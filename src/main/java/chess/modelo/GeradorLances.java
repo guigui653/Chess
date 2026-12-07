@@ -19,6 +19,9 @@ public class GeradorLances {
     private static final int[][] TODAS = {
             {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
     };
+    private static final TipoPeca[] PROMOCOES = {
+            TipoPeca.DAMA, TipoPeca.TORRE, TipoPeca.BISPO, TipoPeca.CAVALO
+    };
 
     /** Não faz sentido criar objetos desta classe: ela só tem métodos static. */
     private GeradorLances() {
@@ -115,7 +118,10 @@ public class GeradorLances {
             switch (p.tipo()) {
                 case PEAO   -> peao(t, casa, lances);
                 case CAVALO -> saltar(t, casa, CAVALO, lances);
-                case REI    -> saltar(t, casa, TODAS, lances);
+                case REI    -> {
+                    saltar(t, casa, TODAS, lances);
+                    roques(t, casa, lances);
+                }
                 case BISPO  -> deslizar(t, casa, DIAGONAIS, lances);
                 case TORRE  -> deslizar(t, casa, RETAS, lances);
                 case DAMA   -> deslizar(t, casa, TODAS, lances);
@@ -124,7 +130,7 @@ public class GeradorLances {
         return lances;
     }
 
-    /** Peão: anda pra frente, 2 casas no início, captura na diagonal. */
+    /** Peão: anda pra frente, 2 casas no início, captura na diagonal, en passant e promoção. */
     private static void peao(Tabuleiro t, int origem, List<Lance> lances) {
         Cor minhaCor = t.get(origem).cor();
         int dir = minhaCor.direcaoPeao();
@@ -132,12 +138,12 @@ public class GeradorLances {
         int lin = Tabuleiro.linha(origem);
         int linhaInicial = (minhaCor == Cor.BRANCO) ? 1 : 6;
 
-        // Regras 1 e 2: andar pra frente (só em casas vazias)
+        // Andar pra frente (só em casas vazias)
         int linhaFrente = lin + dir;
         if (Tabuleiro.dentro(col, linhaFrente)) {
             int frente = Tabuleiro.casa(col, linhaFrente);
             if (t.get(frente) == null) {
-                lances.add(new Lance(origem, frente));
+                adicionarLancePeao(origem, frente, lances);
 
                 int duasFrente = Tabuleiro.casa(col, lin + 2 * dir);
                 if (lin == linhaInicial && t.get(duasFrente) == null) {
@@ -146,7 +152,7 @@ public class GeradorLances {
             }
         }
 
-        // Regra 3: capturar na diagonal (esquerda e direita)
+        // Capturar na diagonal (esquerda e direita)
         for (int lado : new int[]{-1, 1}) {
             int c = col + lado;
             int l = lin + dir;
@@ -156,8 +162,53 @@ public class GeradorLances {
             int destino = Tabuleiro.casa(c, l);
             Peca alvo = t.get(destino);
             if (alvo != null && alvo.cor() != minhaCor) {
-                lances.add(new Lance(origem, destino));
+                adicionarLancePeao(origem, destino, lances);
+            } else if (destino == t.getEnPassant()) {
+                lances.add(new Lance(origem, destino));   // en passant
             }
+        }
+    }
+
+    /** Se o peão chega na última fileira, vira 4 lances (um para cada peça de promoção). */
+    private static void adicionarLancePeao(int origem, int destino, List<Lance> lances) {
+        int linhaDestino = Tabuleiro.linha(destino);
+        if (linhaDestino == 0 || linhaDestino == 7) {
+            for (TipoPeca tipo : PROMOCOES) {
+                lances.add(new Lance(origem, destino, tipo));
+            }
+        } else {
+            lances.add(new Lance(origem, destino));
+        }
+    }
+
+    /** Roque curto e longo, se todas as condições forem atendidas. */
+    private static void roques(Tabuleiro t, int casaRei, List<Lance> lances) {
+        Cor cor = t.getVez();
+        Cor inimigo = cor.oposta();
+        int lin = (cor == Cor.BRANCO) ? 0 : 7;
+
+        if (casaRei != Tabuleiro.casa(4, lin)) return;          // rei fora da casa original
+        if (estaAtacada(t, casaRei, inimigo)) return;           // não pode rocar em xeque
+
+        // Roque curto: f e g vazias e não atacadas
+        if (t.podeRoqueCurto(cor)
+                && temPeca(t, 7, lin, TipoPeca.TORRE, cor)
+                && t.get(Tabuleiro.casa(5, lin)) == null
+                && t.get(Tabuleiro.casa(6, lin)) == null
+                && !estaAtacada(t, Tabuleiro.casa(5, lin), inimigo)
+                && !estaAtacada(t, Tabuleiro.casa(6, lin), inimigo)) {
+            lances.add(new Lance(casaRei, Tabuleiro.casa(6, lin)));
+        }
+
+        // Roque longo: b, c e d vazias; c e d não atacadas (b pode estar atacada!)
+        if (t.podeRoqueLongo(cor)
+                && temPeca(t, 0, lin, TipoPeca.TORRE, cor)
+                && t.get(Tabuleiro.casa(1, lin)) == null
+                && t.get(Tabuleiro.casa(2, lin)) == null
+                && t.get(Tabuleiro.casa(3, lin)) == null
+                && !estaAtacada(t, Tabuleiro.casa(3, lin), inimigo)
+                && !estaAtacada(t, Tabuleiro.casa(2, lin), inimigo)) {
+            lances.add(new Lance(casaRei, Tabuleiro.casa(2, lin)));
         }
     }
 
