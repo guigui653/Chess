@@ -1,6 +1,8 @@
 package chess;
 
+import chess.ia.AvaliadorMaterial;
 import chess.ia.IAAleatoria;
+import chess.ia.IAGananciosa;
 import chess.jogadores.Jogador;
 import chess.jogadores.JogadorTerminal;
 import chess.modelo.Cor;
@@ -11,7 +13,7 @@ import chess.modelo.Tabuleiro;
 public class Main {
     public static void main(String[] args) {
         // ===== Escolha aqui quem joga! =====
-        Jogador brancas = new JogadorTerminal();
+        Jogador brancas = new IAGananciosa(new AvaliadorMaterial());
         Jogador pretas = new IAAleatoria();
 
         Tabuleiro t = Tabuleiro.posicaoInicial();
