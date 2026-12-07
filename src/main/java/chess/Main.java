@@ -3,6 +3,7 @@ package chess;
 import chess.ia.AvaliadorMaterial;
 import chess.ia.IAAleatoria;
 import chess.ia.IAGananciosa;
+import chess.ia.IAMinimax;
 import chess.jogadores.Jogador;
 import chess.jogadores.JogadorTerminal;
 import chess.modelo.Cor;
@@ -13,8 +14,8 @@ import chess.modelo.Tabuleiro;
 public class Main {
     public static void main(String[] args) {
         // ===== Escolha aqui quem joga! =====
-        Jogador brancas = new IAGananciosa(new AvaliadorMaterial());
-        Jogador pretas = new IAAleatoria();
+        Jogador brancas = new IAMinimax(new AvaliadorMaterial(), 3);
+        Jogador pretas = new IAGananciosa(new AvaliadorMaterial());
 
         Tabuleiro t = Tabuleiro.posicaoInicial();
         int numeroLance = 1;
