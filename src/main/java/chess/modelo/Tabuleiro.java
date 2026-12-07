@@ -5,6 +5,10 @@ public class Tabuleiro {
     private final Peca[] casas = new Peca[64];
     private Cor vez = Cor.BRANCO;
 
+    /** Privado: tabuleiros só são criados por posicaoInicial() ou por cópia. */
+    private Tabuleiro() {
+    }
+
     // ================= Conversão de coordenadas =================
 
     public static int casa(int coluna, int linha) {
@@ -24,6 +28,13 @@ public class Tabuleiro {
         char letraColuna = (char) ('a' + coluna(casa));
         int numeroLinha = linha(casa) + 1;
         return "" + letraColuna + numeroLinha;
+    }
+
+    /** Ex.: "e2" -> 12 */
+    public static int casaPorNome(String nome) {
+        int coluna = nome.charAt(0) - 'a';
+        int linha = nome.charAt(1) - '1';
+        return casa(coluna, linha);
     }
 
     // ================= Montagem =================
@@ -55,6 +66,24 @@ public class Tabuleiro {
 
     public Cor getVez() {
         return vez;
+    }
+
+    // ================= Jogadas =================
+
+    /** Devolve um NOVO tabuleiro com o lance aplicado. Este aqui não muda. */
+    public Tabuleiro aplicar(Lance lance) {
+        Tabuleiro novo = copia();
+        novo.casas[lance.para()] = novo.casas[lance.de()]; // peça vai pro destino (captura o que estiver lá)
+        novo.casas[lance.de()] = null;                     // origem fica vazia
+        novo.vez = vez.oposta();                           // passa a vez
+        return novo;
+    }
+
+    private Tabuleiro copia() {
+        Tabuleiro t = new Tabuleiro();
+        System.arraycopy(casas, 0, t.casas, 0, 64);
+        t.vez = vez;
+        return t;
     }
 
     // ================= Exibição =================
