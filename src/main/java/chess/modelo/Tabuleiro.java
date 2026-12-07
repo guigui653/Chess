@@ -37,6 +37,11 @@ public class Tabuleiro {
         return casa(coluna, linha);
     }
 
+    /** A coordenada existe no tabuleiro? */
+    public static boolean dentro(int coluna, int linha) {
+        return coluna >= 0 && coluna < 8 && linha >= 0 && linha < 8;
+    }
+
     // ================= Montagem =================
 
     /** Cria um tabuleiro com as peças na posição inicial do xadrez. */
