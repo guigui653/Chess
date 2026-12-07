@@ -12,7 +12,7 @@ public class Tabuleiro {
     private boolean roqueLongoPreto = true;    // rei e torre de a8 nunca se mexeram
     private int enPassant = -1;                // casa "pulada" por um peão no último lance; -1 = nenhuma
 
-    /** Privado: tabuleiros só são criados por posicaoInicial() ou por cópia. */
+    /** Privado: tabuleiros só são criados por posicaoInicial(), deFen() ou por cópia. */
     private Tabuleiro() {
     }
 
@@ -66,6 +66,55 @@ public class Tabuleiro {
             t.casas[casa(col, 6)] = new Peca(TipoPeca.PEAO, Cor.PRETO);
             t.casas[casa(col, 7)] = new Peca(fileiraDeTras[col], Cor.PRETO);
         }
+        return t;
+    }
+
+    /**
+     * Cria um tabuleiro a partir de um texto FEN (formato padrão internacional).
+     * Ex.: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+     */
+    public static Tabuleiro deFen(String fen) {
+        String[] partes = fen.trim().split(" ");
+        Tabuleiro t = new Tabuleiro();
+
+        // Parte 1: as peças, da linha 8 (índice 7) até a linha 1 (índice 0)
+        String[] linhas = partes[0].split("/");
+        for (int i = 0; i < 8; i++) {
+            int lin = 7 - i;
+            int col = 0;
+            for (char c : linhas[i].toCharArray()) {
+                if (Character.isDigit(c)) {
+                    col += c - '0';                       // pula casas vazias
+                } else {
+                    Cor cor = Character.isUpperCase(c) ? Cor.BRANCO : Cor.PRETO;
+                    TipoPeca tipo = switch (Character.toLowerCase(c)) {
+                        case 'p' -> TipoPeca.PEAO;
+                        case 'n' -> TipoPeca.CAVALO;
+                        case 'b' -> TipoPeca.BISPO;
+                        case 'r' -> TipoPeca.TORRE;
+                        case 'q' -> TipoPeca.DAMA;
+                        case 'k' -> TipoPeca.REI;
+                        default -> throw new IllegalArgumentException("Peça inválida no FEN: " + c);
+                    };
+                    t.casas[casa(col, lin)] = new Peca(tipo, cor);
+                    col++;
+                }
+            }
+        }
+
+        // Parte 2: de quem é a vez
+        t.vez = partes[1].equals("b") ? Cor.PRETO : Cor.BRANCO;
+
+        // Parte 3: direitos de roque
+        String roques = partes[2];
+        t.roqueCurtoBranco = roques.contains("K");
+        t.roqueLongoBranco = roques.contains("Q");
+        t.roqueCurtoPreto = roques.contains("k");
+        t.roqueLongoPreto = roques.contains("q");
+
+        // Parte 4: casa de en passant
+        t.enPassant = partes[3].equals("-") ? -1 : casaPorNome(partes[3]);
+
         return t;
     }
 
