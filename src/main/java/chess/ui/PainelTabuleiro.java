@@ -23,13 +23,15 @@ import java.awt.Shape;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.font.GlyphVector;
+import java.awt.geom.Line2D;
+import java.awt.geom.Path2D;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Área da janela que desenha o tabuleiro.
  * Dois modos: uma PARTIDA ao vivo (com cliques do humano) ou uma POSIÇÃO FIXA (ao navegar num PGN).
- * Os lances são animados: a peça desliza da casa de origem até a de destino.
+ * Os lances são animados, e uma seta pode mostrar a dica da IA.
  */
 public class PainelTabuleiro extends JPanel {
 
@@ -39,6 +41,7 @@ public class PainelTabuleiro extends JPanel {
     private static final Color DESTAQUE_XEQUE = new Color(230, 60, 60, 180);
     private static final Color DESTAQUE_SELECAO = new Color(100, 160, 230, 170);
     private static final Color BOLINHA = new Color(40, 40, 40, 90);
+    private static final Color COR_DICA = new Color(255, 170, 0, 190);  // laranja semitransparente
 
     private static final int DURACAO_ANIMACAO_MS = 220;
     private static final int INTERVALO_QUADRO_MS = 15;   // ~60 quadros por segundo
@@ -50,6 +53,9 @@ public class PainelTabuleiro extends JPanel {
     // Modo 2: posição fixa (análise de PGN)
     private Tabuleiro posicaoFixa;
     private Lance lanceFixo;
+
+    // Dica da IA (null = nenhuma)
+    private Lance dica;
 
     // Animação
     private final Timer relogioAnimacao = new Timer(INTERVALO_QUADRO_MS, e -> proximoQuadro());
@@ -74,6 +80,7 @@ public class PainelTabuleiro extends JPanel {
         this.posicaoFixa = null;
         this.lanceFixo = null;
         this.selecionada = -1;
+        this.dica = null;
         this.ultimoAnimado = partida.getUltimoLance();   // a posição de partida já aparece pronta
         pararAnimacao();
         repaint();
@@ -87,6 +94,7 @@ public class PainelTabuleiro extends JPanel {
         this.posicaoFixa = posicao;
         this.lanceFixo = lanceQueLevouAqui;
         this.selecionada = -1;
+        this.dica = null;
 
         // Só anima quando AVANÇAMOS um lance (voltar ou pular não anima)
         if (anterior != null && lanceQueLevouAqui != null && veioDe(anterior, lanceQueLevouAqui, posicao)) {
@@ -103,14 +111,21 @@ public class PainelTabuleiro extends JPanel {
             Lance ultimo = partida.getUltimoLance();
             if (ultimo != null && ultimo != ultimoAnimado) {    // "!=": é um OBJETO lance novo?
                 ultimoAnimado = ultimo;
+                dica = null;                                    // a posição mudou: a dica não vale mais
                 animar(partida.getTabuleiro(), ultimo);
             }
         }
         repaint();
     }
 
-    /** O tabuleiro que deve aparecer agora, seja qual for o modo. */
-    private Tabuleiro tabuleiroVisivel() {
+    /** Desenha uma seta com o lance sugerido pela IA. */
+    public void mostrarDica(Lance lance) {
+        this.dica = lance;
+        repaint();
+    }
+
+    /** O tabuleiro que está aparecendo agora, seja qual for o modo. */
+    public Tabuleiro getTabuleiroVisivel() {
         return (partida != null) ? partida.getTabuleiro() : posicaoFixa;
     }
 
@@ -275,7 +290,7 @@ public class PainelTabuleiro extends JPanel {
     @Override
     protected void paintComponent(Graphics g0) {
         super.paintComponent(g0);
-        Tabuleiro t = tabuleiroVisivel();          // lê UMA vez: a partida pode mudar enquanto desenhamos
+        Tabuleiro t = getTabuleiroVisivel();       // lê UMA vez: a partida pode mudar enquanto desenhamos
         if (t == null) {
             return;
         }
@@ -286,6 +301,9 @@ public class PainelTabuleiro extends JPanel {
         desenharDestaques(g, t, lanceDestacado());
         desenharCoordenadas(g);
         desenharPecas(g, t);
+        if (dica != null) {
+            desenharSeta(g, dica);                 // por cima das peças, para aparecer bem
+        }
         desenharBolinhas(g, t);
     }
 
@@ -323,6 +341,38 @@ public class PainelTabuleiro extends JPanel {
                 g.fillOval(x, y, diametro, diametro);
             }
         }
+    }
+
+    /** Seta do centro da casa de origem até o centro da casa de destino. */
+    private void desenharSeta(Graphics2D g, Lance lance) {
+        int lado = lado();
+        double x1 = colunaNaTela(lance.de()) * lado + lado / 2.0;
+        double y1 = linhaNaTela(lance.de()) * lado + lado / 2.0;
+        double x2 = colunaNaTela(lance.para()) * lado + lado / 2.0;
+        double y2 = linhaNaTela(lance.para()) * lado + lado / 2.0;
+
+        double angulo = Math.atan2(y2 - y1, x2 - x1);   // para onde a seta aponta
+        double comprimentoPonta = lado * 0.45;
+        double meiaLarguraPonta = lado * 0.27;
+
+        // Onde o corpo termina e a ponta começa (um pouco antes do destino)
+        double xBase = x2 - Math.cos(angulo) * comprimentoPonta;
+        double yBase = y2 - Math.sin(angulo) * comprimentoPonta;
+
+        g.setColor(COR_DICA);
+
+        // Corpo: uma linha grossa com a ponta arredondada
+        g.setStroke(new BasicStroke((float) (lado * 0.16), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(new Line2D.Double(x1, y1, xBase, yBase));
+
+        // Ponta: um triângulo. "angulo ± 90°" aponta para os dois lados da base
+        double lateral = angulo + Math.PI / 2;
+        Path2D ponta = new Path2D.Double();
+        ponta.moveTo(x2, y2);
+        ponta.lineTo(xBase + Math.cos(lateral) * meiaLarguraPonta, yBase + Math.sin(lateral) * meiaLarguraPonta);
+        ponta.lineTo(xBase - Math.cos(lateral) * meiaLarguraPonta, yBase - Math.sin(lateral) * meiaLarguraPonta);
+        ponta.closePath();
+        g.fill(ponta);
     }
 
     private void pintarCasa(Graphics2D g, int casa, Color cor) {

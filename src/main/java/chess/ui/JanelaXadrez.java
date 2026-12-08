@@ -10,6 +10,7 @@ import chess.ia.IAAlfaBeta;
 import chess.jogadores.Jogador;
 import chess.jogadores.JogadorHumano;
 import chess.modelo.Cor;
+import chess.modelo.GeradorLances;
 import chess.modelo.Lance;
 import chess.modelo.NotacaoAlgebrica;
 import chess.modelo.Tabuleiro;
@@ -58,6 +59,7 @@ public class JanelaXadrez extends JFrame {
     private static final String[] NIVEIS = {
             "Fácil (2 lances)", "Médio (3 lances)", "Difícil (4 lances)"
     };
+    private static final int PROFUNDIDADE_DICA = 4;   // o "professor" pensa sempre no nível difícil
 
     // ===== Componentes =====
     private final JComboBox<String> comboBrancas = new JComboBox<>(TIPOS);
@@ -74,6 +76,7 @@ public class JanelaXadrez extends JFrame {
     private Partida partidaAtual;
     private Thread threadAtual;
     private final Map<String, int[]> placar = new LinkedHashMap<>();   // nome -> {vitórias, empates, derrotas}
+    private boolean pensandoNaDica = false;
 
     // ===== Estado: análise de um PGN carregado =====
     private boolean modoAnalise = false;
@@ -101,6 +104,9 @@ public class JanelaXadrez extends JFrame {
         JButton botaoDesfazer = new JButton("⟲ Desfazer");
         botaoDesfazer.setToolTipText("Volta até a sua última vez de jogar (Ctrl+Z)");
         botaoDesfazer.addActionListener(e -> desfazer());
+        JButton botaoDica = new JButton("Dica");
+        botaoDica.setToolTipText("A IA mostra com uma seta o melhor lance na posição da tela");
+        botaoDica.addActionListener(e -> pedirDica());
         JButton botaoSalvar = new JButton("Salvar PGN");
         botaoSalvar.addActionListener(e -> salvarPgn());
         JButton botaoAbrir = new JButton("Abrir PGN");
@@ -124,6 +130,7 @@ public class JanelaXadrez extends JFrame {
         linha1.add(comboNivel);
         linha1.add(botaoNova);
         linha1.add(botaoDesfazer);
+        linha1.add(botaoDica);
 
         JPanel linha2 = new JPanel(new FlowLayout(FlowLayout.LEFT));
         linha2.add(new JLabel("Pausa entre lances (ms):"));
@@ -320,6 +327,51 @@ public class JanelaXadrez extends JFrame {
         threadAtual = new Thread(partida::jogar);
         threadAtual.setDaemon(true);
         threadAtual.start();
+    }
+
+    // ================= Dica da IA =================
+
+    /** Pede para uma IA forte analisar a posição da tela (numa thread separada). */
+    private void pedirDica() {
+        if (pensandoNaDica) {
+            return;                                 // já tem uma dica sendo calculada
+        }
+        boolean vezDeHumano = partidaAtual != null && partidaAtual.getJogadorDaVez() instanceof JogadorHumano;
+        if (!modoAnalise && !vezDeHumano) {
+            status.setText("A dica é para quando for a sua vez (ou ao analisar um PGN)");
+            return;
+        }
+        Tabuleiro posicao = painel.getTabuleiroVisivel();
+        if (posicao == null || GeradorLances.legais(posicao).isEmpty()) {
+            status.setText("Não há lances possíveis nesta posição");
+            return;
+        }
+
+        pensandoNaDica = true;
+        status.setText("A IA está procurando o melhor lance...");
+        Jogador professor = new IAAlfaBeta(new AvaliadorEquilibrado(), PROFUNDIDADE_DICA).silenciosa();
+
+        Thread pensador = new Thread(() -> {
+            Lance sugestao = null;
+            try {
+                sugestao = professor.escolherLance(posicao);
+            } finally {
+                Lance resposta = sugestao;          // lambdas só aceitam variáveis "efetivamente finais"
+                SwingUtilities.invokeLater(() -> receberDica(posicao, resposta));
+            }
+        });
+        pensador.setDaemon(true);
+        pensador.start();
+    }
+
+    /** Chega na EDT quando a IA termina de pensar. */
+    private void receberDica(Tabuleiro posicaoAnalisada, Lance sugestao) {
+        pensandoNaDica = false;
+        if (sugestao == null || painel.getTabuleiroVisivel() != posicaoAnalisada) {
+            return;                                 // a posição mudou enquanto a IA pensava: dica velha
+        }
+        painel.mostrarDica(sugestao);
+        status.setText("Dica: " + NotacaoAlgebrica.san(posicaoAnalisada, sugestao, true));
     }
 
     // ================= Atualização da tela (sempre na EDT) =================
