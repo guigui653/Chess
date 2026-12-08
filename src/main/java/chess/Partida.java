@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** Controla uma partida do início ao fim: turnos, regras de término e histórico. */
+/** Controla uma partida do início ao fim: turnos, relógio, regras de término e histórico. */
 public class Partida {
 
     /** Os três resultados possíveis de uma partida de xadrez. */
@@ -37,6 +37,7 @@ public class Partida {
     private volatile Resultado resultado;           // null enquanto não terminou
     private volatile boolean interrompida = false;
     private volatile int pausaEntreLancesMs = 0;
+    private volatile Relogio relogio;               // null = partida sem relógio
 
     // Listas seguras para serem lidas pela tela enquanto a partida escreve nelas
     private final List<Lance> historico = new CopyOnWriteArrayList<>();
@@ -80,6 +81,15 @@ public class Partida {
         this.pausaEntreLancesMs = ms;
     }
 
+    /** Liga o relógio de xadrez nesta partida (chame ANTES de jogar). null = sem relógio. */
+    public void setRelogio(Relogio relogio) {
+        this.relogio = relogio;
+    }
+
+    public Relogio getRelogio() {
+        return relogio;
+    }
+
     /** Pede para a partida parar no próximo lance. */
     public void parar() {
         interrompida = true;
@@ -109,14 +119,32 @@ public class Partida {
             }
 
             Jogador daVez = getJogadorDaVez();
+            Cor cor = tabuleiro.getVez();
             long inicio = System.currentTimeMillis();
+
+            Thread juiz = ligarRelogio(cor);
             Lance lance = daVez.escolherLance(tabuleiro);
+            desligarRelogio(juiz);
+
+            // O tempo acabou? (vale mesmo se o lance chegou: chegou tarde demais)
+            if (relogio != null && relogio.restante(cor) <= 0) {
+                resultado = perdaPorTempo(cor);
+                if (mostrar) {
+                    System.out.println("\n*** " + motivoDoFim + " ***");
+                }
+                avisarOuvinte();
+                return resultado;
+            }
+
             esperarRestoDaPausa(inicio);
             if (interrompida || lance == null) {
                 break;
             }
 
             String notacao = registrarLance(lance);
+            if (relogio != null) {
+                relogio.adicionarIncremento(cor);
+            }
             if (mostrar) {
                 System.out.println(daVez.nome() + " jogou: " + notacao + "\n");
             }
@@ -126,6 +154,77 @@ public class Partida {
         motivoDoFim = "Partida interrompida";
         return null;
     }
+
+    // ================= Relógio =================
+
+    /**
+     * Liga o relógio de "cor" e cria o "juiz": uma thread que dorme até o tempo acabar.
+     * Se acordar e o relógio ainda estiver correndo, interrompe quem está pensando.
+     */
+    private Thread ligarRelogio(Cor cor) {
+        Relogio r = relogio;
+        if (r == null) {
+            return null;
+        }
+        r.ligar(cor);
+        Thread quemPensa = Thread.currentThread();
+
+        Thread juiz = new Thread(() -> {
+            try {
+                long falta;
+                while ((falta = r.restante(cor)) > 0) {
+                    Thread.sleep(falta + 1);
+                }
+                if (r.getCorrendo() == cor) {
+                    quemPensa.interrupt();      // acabou o tempo: acorda o humano (ou a IA)
+                }
+            } catch (InterruptedException e) {
+                // o lance foi feito a tempo e o juiz foi dispensado: nada a fazer
+            }
+        });
+        juiz.setDaemon(true);
+        juiz.start();
+        return juiz;
+    }
+
+    private void desligarRelogio(Thread juiz) {
+        if (relogio == null) {
+            return;
+        }
+        relogio.parar();        // PRIMEIRO para o relógio (assim o juiz vê que não está mais correndo)...
+        juiz.interrupt();       // ...DEPOIS dispensa o juiz
+    }
+
+    /** O tempo de "perdedor" acabou. Pela regra oficial, só perde se o outro puder dar mate. */
+    private Resultado perdaPorTempo(Cor perdedor) {
+        Cor vencedora = perdedor.oposta();
+        Jogador vencedor = (vencedora == Cor.BRANCO) ? brancas : pretas;
+        if (!podeDarMate(vencedora)) {
+            motivoDoFim = "Tempo esgotado, mas " + vencedor.nome() + " não tem material para dar mate: empate";
+            return Resultado.EMPATE;
+        }
+        motivoDoFim = "Tempo esgotado! Vitória de " + vencedor.nome();
+        return (vencedora == Cor.BRANCO) ? Resultado.VITORIA_BRANCAS : Resultado.VITORIA_PRETAS;
+    }
+
+    /** Só o rei, ou rei + UMA peça menor: com isso não dá para dar mate. */
+    private boolean podeDarMate(Cor cor) {
+        int pecasMenores = 0;
+        for (int casa = 0; casa < 64; casa++) {
+            Peca p = tabuleiro.get(casa);
+            if (p == null || p.cor() != cor || p.tipo() == TipoPeca.REI) {
+                continue;
+            }
+            if (p.tipo() == TipoPeca.BISPO || p.tipo() == TipoPeca.CAVALO) {
+                pecasMenores++;
+            } else {
+                return true;    // peão, torre ou dama: dá
+            }
+        }
+        return pecasMenores >= 2;
+    }
+
+    // ================= Lances e regras =================
 
     /** Aplica um lance e anota tudo. Devolve a notação em português. */
     private String registrarLance(Lance lance) {

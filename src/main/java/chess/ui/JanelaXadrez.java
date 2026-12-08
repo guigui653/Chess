@@ -2,6 +2,7 @@ package chess.ui;
 
 import chess.Partida;
 import chess.Pgn;
+import chess.Relogio;
 import chess.ia.Analisador;
 import chess.ia.AvaliadorAgressivo;
 import chess.ia.AvaliadorDefensivo;
@@ -31,10 +32,12 @@ import javax.swing.JScrollPane;
 import javax.swing.JSlider;
 import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
+import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -52,7 +55,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.prefs.Preferences;
 
-/** A janela principal: menu, tabuleiro, barra de avaliação, lista de lances, placar e análise de PGN. */
+/** A janela principal: menu, tabuleiro, barra de avaliação, relógio, lista de lances, placar e análise de PGN. */
 public class JanelaXadrez extends JFrame {
 
     private static final String[] TIPOS = {
@@ -61,8 +64,21 @@ public class JanelaXadrez extends JFrame {
     private static final String[] NIVEIS = {
             "Fácil (2 lances)", "Médio (3 lances)", "Difícil (4 lances)"
     };
+
+    /** Controles de tempo: o texto do menu e {tempo de cada lado, incremento} em milissegundos. */
+    private static final String[] TEMPOS = {
+            "Sem relógio", "1 min", "3 min + 2s", "5 min", "10 min", "15 min + 10s"
+    };
+    private static final long[][] TEMPOS_MS = {
+            {0, 0}, {60_000, 0}, {180_000, 2_000}, {300_000, 0}, {600_000, 0}, {900_000, 10_000}
+    };
+
     private static final int PROFUNDIDADE_DICA = 4;        // o "professor" pensa sempre no nível difícil
     private static final int PROFUNDIDADE_AVALIACAO = 2;   // a barra precisa ser rápida
+
+    private static final Color RELOGIO_PARADO = new Color(55, 57, 62);
+    private static final Color RELOGIO_ATIVO = new Color(60, 120, 70);
+    private static final Color RELOGIO_URGENTE = new Color(170, 50, 50);
 
     /** Configurações que o programa lembra entre uma execução e outra. */
     private static final Preferences PREFERENCIAS = Preferences.userNodeForPackage(JanelaXadrez.class);
@@ -71,11 +87,14 @@ public class JanelaXadrez extends JFrame {
     private final JComboBox<String> comboBrancas = new JComboBox<>(TIPOS);
     private final JComboBox<String> comboPretas = new JComboBox<>(TIPOS);
     private final JComboBox<String> comboNivel = new JComboBox<>(NIVEIS);
+    private final JComboBox<String> comboTempo = new JComboBox<>(TEMPOS);
     private final JSlider velocidade = new JSlider(0, 2000, 500);
-    private final JCheckBox repetir = new JCheckBox("Repetir automaticamente (IA × IA)");
+    private final JCheckBox repetir = new JCheckBox("Repetir (IA × IA)");
     private final JCheckBox som = new JCheckBox("Som");
     private final PainelTabuleiro painel = new PainelTabuleiro();
     private final BarraAvaliacao barra = new BarraAvaliacao();
+    private final JLabel relogioBrancas = criarMostrador();
+    private final JLabel relogioPretas = criarMostrador();
     private final JTextArea textoLances = new JTextArea();
     private final JTextArea textoPlacar = new JTextArea();
     private final JLabel status = new JLabel(" ");
@@ -103,6 +122,10 @@ public class JanelaXadrez extends JFrame {
         super("Xadrez — Humanos e IAs");
         montarTela();
         configurarTeclado();
+
+        // Atualiza os mostradores do relógio 10 vezes por segundo
+        new Timer(100, e -> atualizarRelogios()).start();
+
         novaPartida();
     }
 
@@ -115,6 +138,8 @@ public class JanelaXadrez extends JFrame {
 
         int nivel = PREFERENCIAS.getInt("nivel", 1);
         comboNivel.setSelectedIndex(Math.max(0, Math.min(nivel, NIVEIS.length - 1)));   // protege de valores estranhos
+        int tempo = PREFERENCIAS.getInt("tempo", 0);
+        comboTempo.setSelectedIndex(Math.max(0, Math.min(tempo, TEMPOS.length - 1)));
 
         velocidade.setValue(PREFERENCIAS.getInt("velocidade", 500));
         repetir.setSelected(PREFERENCIAS.getBoolean("repetir", false));
@@ -127,6 +152,7 @@ public class JanelaXadrez extends JFrame {
         PREFERENCIAS.put("brancas", (String) comboBrancas.getSelectedItem());
         PREFERENCIAS.put("pretas", (String) comboPretas.getSelectedItem());
         PREFERENCIAS.putInt("nivel", comboNivel.getSelectedIndex());
+        PREFERENCIAS.putInt("tempo", comboTempo.getSelectedIndex());
         PREFERENCIAS.putInt("velocidade", velocidade.getValue());
         PREFERENCIAS.putBoolean("repetir", repetir.isSelected());
         PREFERENCIAS.putBoolean("som", som.isSelected());
@@ -160,6 +186,8 @@ public class JanelaXadrez extends JFrame {
         comboBrancas.addActionListener(e -> salvarPreferencias());
         comboPretas.addActionListener(e -> salvarPreferencias());
         comboNivel.addActionListener(e -> salvarPreferencias());
+        comboTempo.setToolTipText("Vale a partir da próxima partida");
+        comboTempo.addActionListener(e -> salvarPreferencias());
         repetir.addActionListener(e -> salvarPreferencias());
         som.setToolTipText("Liga ou desliga os efeitos sonoros");
         som.addActionListener(e -> {
@@ -189,7 +217,9 @@ public class JanelaXadrez extends JFrame {
         linha1.add(botaoDica);
 
         JPanel linha2 = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        linha2.add(new JLabel("Pausa entre lances (ms):"));
+        linha2.add(new JLabel("Relógio:"));
+        linha2.add(comboTempo);
+        linha2.add(new JLabel("  Pausa (ms):"));
         velocidade.setMajorTickSpacing(500);
         velocidade.setPaintTicks(true);
         velocidade.setPaintLabels(true);
@@ -209,7 +239,11 @@ public class JanelaXadrez extends JFrame {
         centro.add(barra, BorderLayout.WEST);
         centro.add(painel, BorderLayout.CENTER);
 
-        // --- Lateral: lances + navegação + placar ---
+        // --- Lateral: relógios + lances + navegação + placar ---
+        JPanel relogios = new JPanel(new GridLayout(1, 2, 6, 0));
+        relogios.add(relogioBrancas);
+        relogios.add(relogioPretas);
+
         textoLances.setEditable(false);
         textoLances.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 14));
         textoPlacar.setEditable(false);
@@ -219,7 +253,7 @@ public class JanelaXadrez extends JFrame {
         rolagemLances.setBorder(BorderFactory.createTitledBorder("Lances"));
         JScrollPane rolagemPlacar = new JScrollPane(textoPlacar);
         rolagemPlacar.setBorder(BorderFactory.createTitledBorder("Placar (V / E / D)"));
-        rolagemPlacar.setPreferredSize(new Dimension(300, 160));
+        rolagemPlacar.setPreferredSize(new Dimension(300, 140));
 
         JPanel navegacao = new JPanel(new GridLayout(1, 4, 4, 0));
         navegacao.add(botaoNavegacao("«", "Início", () -> irPara(0)));
@@ -232,6 +266,7 @@ public class JanelaXadrez extends JFrame {
         parteDeBaixo.add(rolagemPlacar, BorderLayout.CENTER);
 
         JPanel lateral = new JPanel(new BorderLayout(5, 5));
+        lateral.add(relogios, BorderLayout.NORTH);
         lateral.add(rolagemLances, BorderLayout.CENTER);
         lateral.add(parteDeBaixo, BorderLayout.SOUTH);
         lateral.setPreferredSize(new Dimension(340, 560));
@@ -259,6 +294,17 @@ public class JanelaXadrez extends JFrame {
         botao.setFocusable(false);                  // assim as setas do teclado continuam funcionando
         botao.addActionListener(e -> acao.run());
         return botao;
+    }
+
+    /** Um mostrador de relógio: texto grande, centralizado, com fundo colorido. */
+    private static JLabel criarMostrador() {
+        JLabel mostrador = new JLabel("—", SwingConstants.CENTER);
+        mostrador.setFont(new Font(Font.MONOSPACED, Font.BOLD, 20));
+        mostrador.setOpaque(true);                  // sem isso, o fundo colorido não aparece
+        mostrador.setBackground(RELOGIO_PARADO);
+        mostrador.setForeground(Color.WHITE);
+        mostrador.setBorder(BorderFactory.createEmptyBorder(8, 6, 8, 6));
+        return mostrador;
     }
 
     /** Atalhos: ← e → navegam pelos lances; Ctrl+Z desfaz. Funcionam na janela inteira. */
@@ -299,6 +345,15 @@ public class JanelaXadrez extends JFrame {
             case "IA Aleatória" -> new IAAleatoria();
             default -> new IAAlfaBeta(new AvaliadorEquilibrado(), profundidade).silenciosa();
         };
+    }
+
+    /** Cria o relógio escolhido no menu (ou null, para "Sem relógio"). */
+    private Relogio criarRelogio() {
+        int i = comboTempo.getSelectedIndex();
+        if (i <= 0) {
+            return null;
+        }
+        return new Relogio(TEMPOS_MS[i][0], TEMPOS_MS[i][1]);
     }
 
     /** Para a partida ao vivo, se houver uma rodando. */
@@ -360,8 +415,9 @@ public class JanelaXadrez extends JFrame {
             return;
         }
 
-        // Mesmos jogadores, mesma posição inicial, só que com menos lances
-        iniciarPartida(p.getBrancas(), p.getPretas(), inicio, lances.subList(0, manter));
+        // Mesmos jogadores e o MESMO tempo que cada um tinha (desfazer não devolve tempo!)
+        Relogio relogio = (p.getRelogio() == null) ? null : p.getRelogio().copia();
+        iniciarPartida(p.getBrancas(), p.getPretas(), inicio, lances.subList(0, manter), relogio);
     }
 
     /** Quem estaria na vez depois de "quantosLances" lances jogados a partir de "inicio". */
@@ -370,20 +426,22 @@ public class JanelaXadrez extends JFrame {
         return (vez == Cor.BRANCO) ? p.getBrancas() : p.getPretas();
     }
 
-    /** Começa uma partida com os jogadores escolhidos nos menus. */
+    /** Começa uma partida com os jogadores e o relógio escolhidos nos menus. */
     private void iniciarPartida(Tabuleiro inicio, List<Lance> lancesAnteriores) {
         Jogador brancas = criarJogador((String) comboBrancas.getSelectedItem());
         Jogador pretas = criarJogador((String) comboPretas.getSelectedItem());
-        iniciarPartida(brancas, pretas, inicio, lancesAnteriores);
+        iniciarPartida(brancas, pretas, inicio, lancesAnteriores, criarRelogio());
     }
 
     /** Começa uma partida ao vivo a partir de "inicio", já com os lances anteriores aplicados. */
-    private void iniciarPartida(Jogador brancas, Jogador pretas, Tabuleiro inicio, List<Lance> lancesAnteriores) {
+    private void iniciarPartida(Jogador brancas, Jogador pretas, Tabuleiro inicio,
+                                List<Lance> lancesAnteriores, Relogio relogio) {
         pararPartidaAtual();
         modoAnalise = false;
 
         Partida partida = new Partida(brancas, pretas, false, inicio, lancesAnteriores);
         partida.setPausaEntreLancesMs(velocidade.getValue());
+        partida.setRelogio(relogio);
 
         partida.setOuvinte(p -> {
             List<String> lances = p.getLancesEmNotacao(true);
@@ -397,6 +455,36 @@ public class JanelaXadrez extends JFrame {
         threadAtual = new Thread(partida::jogar);
         threadAtual.setDaemon(true);
         threadAtual.start();
+    }
+
+    // ================= Relógio na tela =================
+
+    /** Chamado 10 vezes por segundo pelo Timer: só LÊ o relógio e mostra. */
+    private void atualizarRelogios() {
+        Relogio r = (partidaAtual == null || modoAnalise) ? null : partidaAtual.getRelogio();
+        if (r == null) {
+            mostrar(relogioBrancas, "Brancas  —", RELOGIO_PARADO);
+            mostrar(relogioPretas, "Pretas  —", RELOGIO_PARADO);
+            return;
+        }
+        Cor correndo = r.getCorrendo();
+        mostrarTempo(relogioBrancas, "♔ ", r.restante(Cor.BRANCO), correndo == Cor.BRANCO);
+        mostrarTempo(relogioPretas, "♚ ", r.restante(Cor.PRETO), correndo == Cor.PRETO);
+    }
+
+    private void mostrarTempo(JLabel mostrador, String icone, long restanteMs, boolean ativo) {
+        Color fundo = RELOGIO_PARADO;
+        if (ativo) {
+            fundo = (restanteMs < 10_000) ? RELOGIO_URGENTE : RELOGIO_ATIVO;
+        }
+        mostrar(mostrador, icone + Relogio.formatar(restanteMs), fundo);
+    }
+
+    private static void mostrar(JLabel mostrador, String texto, Color fundo) {
+        if (!texto.equals(mostrador.getText())) {
+            mostrador.setText(texto);               // só mexe se mudou: evita redesenhar à toa
+        }
+        mostrador.setBackground(fundo);
     }
 
     // ================= Barra de avaliação =================
