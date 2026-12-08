@@ -2,6 +2,7 @@ package chess.ui;
 
 import chess.Partida;
 import chess.Pgn;
+import chess.ia.Analisador;
 import chess.ia.AvaliadorAgressivo;
 import chess.ia.AvaliadorDefensivo;
 import chess.ia.AvaliadorEquilibrado;
@@ -51,7 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.prefs.Preferences;
 
-/** A janela principal: menu, tabuleiro, lista de lances, placar e análise de PGN. */
+/** A janela principal: menu, tabuleiro, barra de avaliação, lista de lances, placar e análise de PGN. */
 public class JanelaXadrez extends JFrame {
 
     private static final String[] TIPOS = {
@@ -60,7 +61,8 @@ public class JanelaXadrez extends JFrame {
     private static final String[] NIVEIS = {
             "Fácil (2 lances)", "Médio (3 lances)", "Difícil (4 lances)"
     };
-    private static final int PROFUNDIDADE_DICA = 4;   // o "professor" pensa sempre no nível difícil
+    private static final int PROFUNDIDADE_DICA = 4;        // o "professor" pensa sempre no nível difícil
+    private static final int PROFUNDIDADE_AVALIACAO = 2;   // a barra precisa ser rápida
 
     /** Configurações que o programa lembra entre uma execução e outra. */
     private static final Preferences PREFERENCIAS = Preferences.userNodeForPackage(JanelaXadrez.class);
@@ -73,6 +75,7 @@ public class JanelaXadrez extends JFrame {
     private final JCheckBox repetir = new JCheckBox("Repetir automaticamente (IA × IA)");
     private final JCheckBox som = new JCheckBox("Som");
     private final PainelTabuleiro painel = new PainelTabuleiro();
+    private final BarraAvaliacao barra = new BarraAvaliacao();
     private final JTextArea textoLances = new JTextArea();
     private final JTextArea textoPlacar = new JTextArea();
     private final JLabel status = new JLabel(" ");
@@ -82,6 +85,11 @@ public class JanelaXadrez extends JFrame {
     private Thread threadAtual;
     private final Map<String, int[]> placar = new LinkedHashMap<>();   // nome -> {vitórias, empates, derrotas}
     private boolean pensandoNaDica = false;
+
+    // ===== Estado: barra de avaliação =====
+    private final Analisador analisador = new Analisador(new AvaliadorEquilibrado(), PROFUNDIDADE_AVALIACAO);
+    private Thread threadAvaliacao;
+    private Tabuleiro posicaoAvaliada;          // a última posição mandada para análise
 
     // ===== Estado: análise de um PGN carregado =====
     private boolean modoAnalise = false;
@@ -131,6 +139,9 @@ public class JanelaXadrez extends JFrame {
 
         JButton botaoNova = new JButton("Nova partida");
         botaoNova.addActionListener(e -> novaPartida());
+        JButton botaoTrocar = new JButton("⇄");
+        botaoTrocar.setToolTipText("Troca as cores: quem jogava de brancas passa a jogar de pretas");
+        botaoTrocar.addActionListener(e -> trocarCores());
         JButton botaoDesfazer = new JButton("⟲ Desfazer");
         botaoDesfazer.setToolTipText("Volta até a sua última vez de jogar (Ctrl+Z)");
         botaoDesfazer.addActionListener(e -> desfazer());
@@ -168,7 +179,8 @@ public class JanelaXadrez extends JFrame {
         JPanel linha1 = new JPanel(new FlowLayout(FlowLayout.LEFT));
         linha1.add(new JLabel("Brancas:"));
         linha1.add(comboBrancas);
-        linha1.add(new JLabel("   Pretas:"));
+        linha1.add(botaoTrocar);
+        linha1.add(new JLabel("Pretas:"));
         linha1.add(comboPretas);
         linha1.add(new JLabel("   Nível:"));
         linha1.add(comboNivel);
@@ -191,6 +203,11 @@ public class JanelaXadrez extends JFrame {
         JPanel topo = new JPanel(new GridLayout(2, 1));
         topo.add(linha1);
         topo.add(linha2);
+
+        // --- Centro: barra de avaliação + tabuleiro ---
+        JPanel centro = new JPanel(new BorderLayout(4, 0));
+        centro.add(barra, BorderLayout.WEST);
+        centro.add(painel, BorderLayout.CENTER);
 
         // --- Lateral: lances + navegação + placar ---
         textoLances.setEditable(false);
@@ -226,7 +243,7 @@ public class JanelaXadrez extends JFrame {
         // --- Junta tudo ---
         setLayout(new BorderLayout());
         add(topo, BorderLayout.NORTH);
-        add(painel, BorderLayout.CENTER);
+        add(centro, BorderLayout.CENTER);
         add(lateral, BorderLayout.EAST);
         add(status, BorderLayout.SOUTH);
 
@@ -296,6 +313,14 @@ public class JanelaXadrez extends JFrame {
     /** Partida nova, da posição inicial. */
     private void novaPartida() {
         iniciarPartida(Tabuleiro.posicaoInicial(), List.of());
+    }
+
+    /** Troca o que está escolhido para as brancas e para as pretas, e começa de novo. */
+    private void trocarCores() {
+        Object brancas = comboBrancas.getSelectedItem();
+        comboBrancas.setSelectedItem(comboPretas.getSelectedItem());
+        comboPretas.setSelectedItem(brancas);
+        novaPartida();
     }
 
     /** Continua a partida carregada a partir do lance que está na tela. */
@@ -374,6 +399,44 @@ public class JanelaXadrez extends JFrame {
         threadAtual.start();
     }
 
+    // ================= Barra de avaliação =================
+
+    /** Manda analisar a posição da tela (numa thread separada) e atualiza a barra quando terminar. */
+    private void atualizarAvaliacao() {
+        barra.setInvertida(tabuleiroVirado());
+
+        Tabuleiro posicao = painel.getTabuleiroVisivel();
+        if (posicao == null || posicao == posicaoAvaliada) {
+            return;                                 // nada novo para analisar
+        }
+        posicaoAvaliada = posicao;
+
+        if (threadAvaliacao != null) {
+            threadAvaliacao.interrupt();            // a análise anterior ficou velha: cancela
+        }
+        threadAvaliacao = new Thread(() -> {
+            int nota = analisador.avaliar(posicao);
+            if (Thread.currentThread().isInterrupted()) {
+                return;                             // foi cancelada: a nota não vale
+            }
+            SwingUtilities.invokeLater(() -> {
+                if (painel.getTabuleiroVisivel() == posicao) {
+                    barra.setAvaliacao(nota);
+                }
+            });
+        });
+        threadAvaliacao.setDaemon(true);
+        threadAvaliacao.start();
+    }
+
+    /** Mesma regra do PainelTabuleiro: vira quando o humano joga só de pretas. */
+    private boolean tabuleiroVirado() {
+        return !modoAnalise
+                && partidaAtual != null
+                && partidaAtual.getPretas() instanceof JogadorHumano
+                && !(partidaAtual.getBrancas() instanceof JogadorHumano);
+    }
+
     // ================= Dica da IA =================
 
     /** Pede para uma IA forte analisar a posição da tela (numa thread separada). */
@@ -426,6 +489,7 @@ public class JanelaXadrez extends JFrame {
             return;     // aviso atrasado de uma partida antiga: ignora
         }
         painel.atualizar();
+        atualizarAvaliacao();
         mostrarLances(lances, -1);
 
         String fim = p.getMotivoDoFim();
@@ -554,6 +618,7 @@ public class JanelaXadrez extends JFrame {
 
         Lance ultimo = (indiceAnalise > 0) ? lancesAnalise.get(indiceAnalise - 1) : null;
         painel.mostrarPosicao(posicoesAnalise.get(indiceAnalise), ultimo);
+        atualizarAvaliacao();
         mostrarLances(notacaoAnalise, indiceAnalise - 1);
         status.setText(tituloAnalise + "   —   lance " + indiceAnalise + " de " + lancesAnalise.size()
                 + "   (use ← →)");
