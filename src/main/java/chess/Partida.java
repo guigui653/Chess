@@ -30,7 +30,7 @@ public class Partida {
     private final boolean mostrar;
 
     // "volatile": estes campos são lidos por OUTRA thread (a da tela)
-    private volatile Tabuleiro tabuleiro = Tabuleiro.posicaoInicial();
+    private volatile Tabuleiro tabuleiro;
     private volatile Lance ultimoLance;
     private volatile String motivoDoFim;
     private volatile Resultado resultado;           // null enquanto não terminou
@@ -45,11 +45,28 @@ public class Partida {
     private final Map<String, Integer> repeticoes = new HashMap<>();
     private Ouvinte ouvinte;
 
-    /** @param mostrar se true, imprime o tabuleiro e os lances no terminal */
+    /** Partida nova, da posição inicial. */
     public Partida(Jogador brancas, Jogador pretas, boolean mostrar) {
+        this(brancas, pretas, mostrar, Tabuleiro.posicaoInicial(), List.of());
+    }
+
+    /**
+     * Partida que continua de onde outra parou.
+     * @param inicio            posição de onde a partida começou
+     * @param lancesAnteriores  lances já jogados a partir de "inicio" (são "rejogados" aqui)
+     */
+    public Partida(Jogador brancas, Jogador pretas, boolean mostrar,
+                   Tabuleiro inicio, List<Lance> lancesAnteriores) {
         this.brancas = brancas;
         this.pretas = pretas;
         this.mostrar = mostrar;
+        this.tabuleiro = inicio;
+        registrarPosicao();
+
+        // Rejoga o passado: assim o histórico, a notação e as repetições ficam completos
+        for (Lance lance : lancesAnteriores) {
+            registrarLance(lance);
+        }
     }
 
     public void setOuvinte(Ouvinte ouvinte) {
@@ -66,9 +83,8 @@ public class Partida {
         interrompida = true;
     }
 
-    /** Joga a partida inteira e devolve o resultado (ou null, se foi interrompida). */
+    /** Joga a partida até o fim e devolve o resultado (ou null, se foi interrompida). */
     public Resultado jogar() {
-        registrarPosicao();
         avisarOuvinte();
 
         while (!interrompida) {
@@ -90,7 +106,7 @@ public class Partida {
                 System.out.println(">>> XEQUE! <<<");
             }
 
-            Jogador daVez = (tabuleiro.getVez() == Cor.BRANCO) ? brancas : pretas;
+            Jogador daVez = getJogadorDaVez();
             long inicio = System.currentTimeMillis();
             Lance lance = daVez.escolherLance(tabuleiro);
             esperarRestoDaPausa(inicio);
@@ -98,24 +114,30 @@ public class Partida {
                 break;
             }
 
-            // A notação precisa da posição de ANTES do lance
-            String notacaoIngles = NotacaoAlgebrica.san(tabuleiro, lance, false);
-            String notacaoPortugues = NotacaoAlgebrica.san(tabuleiro, lance, true);
+            String notacao = registrarLance(lance);
             if (mostrar) {
-                System.out.println(daVez.nome() + " jogou: " + notacaoPortugues + "\n");
+                System.out.println(daVez.nome() + " jogou: " + notacao + "\n");
             }
-
-            tabuleiro = tabuleiro.aplicar(lance);
-            ultimoLance = lance;
-            historico.add(lance);
-            lancesIngles.add(notacaoIngles);
-            lancesPortugues.add(notacaoPortugues);
-            registrarPosicao();
             avisarOuvinte();
         }
 
         motivoDoFim = "Partida interrompida";
         return null;
+    }
+
+    /** Aplica um lance e anota tudo. Devolve a notação em português. */
+    private String registrarLance(Lance lance) {
+        // A notação precisa da posição de ANTES do lance
+        String notacaoIngles = NotacaoAlgebrica.san(tabuleiro, lance, false);
+        String notacaoPortugues = NotacaoAlgebrica.san(tabuleiro, lance, true);
+
+        tabuleiro = tabuleiro.aplicar(lance);
+        ultimoLance = lance;
+        historico.add(lance);
+        lancesIngles.add(notacaoIngles);
+        lancesPortugues.add(notacaoPortugues);
+        registrarPosicao();
+        return notacaoPortugues;
     }
 
     /** Se a IA pensou mais rápido que a pausa, espera o tempo que falta. */

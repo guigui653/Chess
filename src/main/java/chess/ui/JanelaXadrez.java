@@ -102,6 +102,9 @@ public class JanelaXadrez extends JFrame {
         botaoSalvar.addActionListener(e -> salvarPgn());
         JButton botaoAbrir = new JButton("Abrir PGN");
         botaoAbrir.addActionListener(e -> abrirPgn());
+        JButton botaoContinuar = new JButton("Continuar daqui");
+        botaoContinuar.setToolTipText("Joga a partida carregada a partir do lance que está na tela");
+        botaoContinuar.addActionListener(e -> continuarDaqui());
         velocidade.addChangeListener(e -> {
             if (partidaAtual != null) {
                 partidaAtual.setPausaEntreLancesMs(velocidade.getValue());
@@ -127,6 +130,7 @@ public class JanelaXadrez extends JFrame {
         linha2.add(repetir);
         linha2.add(botaoSalvar);
         linha2.add(botaoAbrir);
+        linha2.add(botaoContinuar);
 
         JPanel topo = new JPanel(new GridLayout(2, 1));
         topo.add(linha1);
@@ -226,13 +230,31 @@ public class JanelaXadrez extends JFrame {
         }
     }
 
+    /** Partida nova, da posição inicial. */
     private void novaPartida() {
+        iniciarPartida(Tabuleiro.posicaoInicial(), List.of());
+    }
+
+    /** Continua a partida carregada a partir do lance que está na tela. */
+    private void continuarDaqui() {
+        if (!modoAnalise) {
+            JOptionPane.showMessageDialog(this,
+                    "Primeiro abra um PGN e navegue até o lance de onde quer continuar.");
+            return;
+        }
+        // subList(0, n) = os n primeiros lances; List.copyOf garante uma cópia independente
+        List<Lance> jaJogados = List.copyOf(lancesAnalise.subList(0, indiceAnalise));
+        iniciarPartida(posicoesAnalise.get(0), jaJogados);
+    }
+
+    /** Começa uma partida ao vivo a partir de "inicio", já com os lances anteriores aplicados. */
+    private void iniciarPartida(Tabuleiro inicio, List<Lance> lancesAnteriores) {
         pararPartidaAtual();
         modoAnalise = false;
 
         Jogador brancas = criarJogador((String) comboBrancas.getSelectedItem());
         Jogador pretas = criarJogador((String) comboPretas.getSelectedItem());
-        Partida partida = new Partida(brancas, pretas, false);
+        Partida partida = new Partida(brancas, pretas, false, inicio, lancesAnteriores);
         partida.setPausaEntreLancesMs(velocidade.getValue());
 
         partida.setOuvinte(p -> {
