@@ -35,6 +35,14 @@ public final class Pgn {
     // =====================================================================
 
     public static String gerar(Partida partida) {
+        return gerar(partida, Map.of());
+    }
+
+    /**
+     * Gera o PGN da partida.
+     * @param tagsExtras tags a mais, depois das 7 obrigatórias (ex.: informações para retomar a partida)
+     */
+    public static String gerar(Partida partida, Map<String, String> tagsExtras) {
         String resultado = codigoDoResultado(partida.getResultado());
         String data = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy.MM.dd"));
 
@@ -48,6 +56,11 @@ public final class Pgn {
         tag(sb, "White", partida.getBrancas().nome());
         tag(sb, "Black", partida.getPretas().nome());
         tag(sb, "Result", resultado);
+
+        // ----- Tags extras (outros programas simplesmente ignoram as que não conhecem) -----
+        for (Map.Entry<String, String> extra : tagsExtras.entrySet()) {
+            tag(sb, extra.getKey(), extra.getValue());
+        }
         sb.append('\n');
 
         // ----- Lances: "1. e4 e5 2. Nf3 ..." -----

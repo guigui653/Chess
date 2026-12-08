@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** Controla uma partida do início ao fim: turnos, relógio, regras de término e histórico. */
+/** Controla uma partida do início ao fim: turnos, relógio, pausa, regras de término e histórico. */
 public class Partida {
 
     /** Os três resultados possíveis de uma partida de xadrez. */
@@ -38,6 +38,12 @@ public class Partida {
     private volatile boolean interrompida = false;
     private volatile int pausaEntreLancesMs = 0;
     private volatile Relogio relogio;               // null = partida sem relógio
+
+    // Pausa: tudo o que mexe nestes campos acontece "dentro" da travaPausa
+    private final Object travaPausa = new Object();
+    private volatile boolean pausada = false;
+    private boolean pensando = false;               // alguém está escolhendo um lance agora?
+    private Cor corPausada;                         // de quem era o relógio que a pausa parou
 
     // Listas seguras para serem lidas pela tela enquanto a partida escreve nelas
     private final List<Lance> historico = new CopyOnWriteArrayList<>();
@@ -90,10 +96,66 @@ public class Partida {
         return relogio;
     }
 
-    /** Pede para a partida parar no próximo lance. */
+    /** Pede para a partida parar no próximo lance (e acorda ela, se estiver pausada). */
     public void parar() {
         interrompida = true;
+        synchronized (travaPausa) {
+            travaPausa.notifyAll();
+        }
     }
+
+    // ================= Pausa =================
+
+    /** Pausa a partida: o relógio para e nenhum lance entra até retomar. Devolve false se não deu. */
+    public boolean pausar() {
+        synchronized (travaPausa) {
+            if (pausada || motivoDoFim != null) {
+                return false;                       // já pausada, ou a partida já acabou
+            }
+            pausada = true;
+            Relogio r = relogio;
+            if (r != null && pensando) {
+                corPausada = r.getCorrendo();       // lembra de quem era a vez...
+                r.parar();                          // ...e para o relógio
+            }
+            return true;
+        }
+    }
+
+    /** Continua a partida pausada: o relógio volta a correr para quem estava pensando. */
+    public void retomar() {
+        synchronized (travaPausa) {
+            if (!pausada) {
+                return;
+            }
+            pausada = false;
+            Relogio r = relogio;
+            if (r != null && pensando && corPausada != null) {
+                r.ligar(corPausada);
+            }
+            corPausada = null;
+            travaPausa.notifyAll();                 // acorda a partida, se ela estava esperando
+        }
+    }
+
+    public boolean isPausada() {
+        return pausada;
+    }
+
+    /** Se a partida estiver pausada, "dorme" aqui até alguém chamar retomar() (ou parar()). */
+    private void esperarSePausada() {
+        synchronized (travaPausa) {
+            while (pausada && !interrompida) {
+                try {
+                    travaPausa.wait();              // solta a trava e dorme até um notifyAll()
+                } catch (InterruptedException e) {
+                    interrompida = true;
+                }
+            }
+        }
+    }
+
+    // ================= O jogo =================
 
     /** Joga a partida até o fim e devolve o resultado (ou null, se foi interrompida). */
     public Resultado jogar() {
@@ -118,6 +180,11 @@ public class Partida {
                 System.out.println(">>> XEQUE! <<<");
             }
 
+            esperarSePausada();                     // pausado? ninguém começa a pensar
+            if (interrompida) {
+                break;
+            }
+
             Jogador daVez = getJogadorDaVez();
             Cor cor = tabuleiro.getVez();
             long inicio = System.currentTimeMillis();
@@ -140,6 +207,7 @@ public class Partida {
             }
 
             esperarRestoDaPausa(inicio);
+            esperarSePausada();                     // lance feito durante a pausa só entra ao voltar
             if (interrompida || lance == null) {
                 break;
             }
@@ -169,17 +237,24 @@ public class Partida {
         if (r == null) {
             return null;
         }
-        r.ligar(cor);
+        synchronized (travaPausa) {
+            pensando = true;
+            if (pausada) {
+                corPausada = cor;                   // pausaram bem agora: liga só quando retomar
+            } else {
+                r.ligar(cor);
+            }
+        }
         Thread quemPensa = Thread.currentThread();
 
         Thread juiz = new Thread(() -> {
             try {
                 long falta;
                 while ((falta = r.restante(cor)) > 0) {
-                    Thread.sleep(falta + 1);
+                    Thread.sleep(falta + 1);        // com o relógio pausado, só dorme de novo
                 }
                 if (r.getCorrendo() == cor) {
-                    quemPensa.interrupt();      // acabou o tempo: acorda o humano (ou a IA)
+                    quemPensa.interrupt();          // acabou o tempo: acorda o humano (ou a IA)
                 }
             } catch (InterruptedException e) {
                 // o lance foi feito a tempo e o juiz foi dispensado: nada a fazer
@@ -194,7 +269,11 @@ public class Partida {
         if (relogio == null) {
             return;
         }
-        relogio.parar();        // PRIMEIRO para o relógio (assim o juiz vê que não está mais correndo)...
+        synchronized (travaPausa) {
+            relogio.parar();    // PRIMEIRO para o relógio (assim o juiz vê que não está mais correndo)...
+            pensando = false;
+            corPausada = null;
+        }
         juiz.interrupt();       // ...DEPOIS dispensa o juiz
     }
 

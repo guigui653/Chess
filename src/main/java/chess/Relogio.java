@@ -24,7 +24,8 @@ public class Relogio {
         this(tempoMs, tempoMs, incrementoMs);
     }
 
-    private Relogio(long brancasMs, long pretasMs, long incrementoMs) {
+    /** Relógio com tempos diferentes para cada lado (ex.: ao retomar uma partida guardada). */
+    public Relogio(long brancasMs, long pretasMs, long incrementoMs) {
         this.brancasMs = brancasMs;
         this.pretasMs = pretasMs;
         this.incrementoMs = incrementoMs;

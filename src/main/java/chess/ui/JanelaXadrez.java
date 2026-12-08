@@ -41,12 +41,18 @@ import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.Graphics;
+import java.awt.GridBagLayout;
 import java.awt.GridLayout;
 import java.awt.event.ActionEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -55,7 +61,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.prefs.Preferences;
 
-/** A janela principal: menu, tabuleiro, barra de avaliação, relógio, lista de lances, placar e análise de PGN. */
+/** A janela principal: menu, tabuleiro, barra de avaliação, relógio, pausa, lances, placar e PGN. */
 public class JanelaXadrez extends JFrame {
 
     private static final String[] TIPOS = {
@@ -83,6 +89,10 @@ public class JanelaXadrez extends JFrame {
     /** Configurações que o programa lembra entre uma execução e outra. */
     private static final Preferences PREFERENCIAS = Preferences.userNodeForPackage(JanelaXadrez.class);
 
+    /** Onde a partida em andamento é guardada ao fechar: C:\Users\<você>\.xadrez-java\partida-guardada.pgn */
+    private static final Path ARQUIVO_GUARDADO =
+            Path.of(System.getProperty("user.home"), ".xadrez-java", "partida-guardada.pgn");
+
     // ===== Componentes =====
     private final JComboBox<String> comboBrancas = new JComboBox<>(TIPOS);
     private final JComboBox<String> comboPretas = new JComboBox<>(TIPOS);
@@ -105,6 +115,12 @@ public class JanelaXadrez extends JFrame {
     private final Map<String, int[]> placar = new LinkedHashMap<>();   // nome -> {vitórias, empates, derrotas}
     private boolean pensandoNaDica = false;
 
+    // Com que configuração a partida atual COMEÇOU (os menus podem ter mudado depois)
+    private String tipoBrancasAtual;
+    private String tipoPretasAtual;
+    private int nivelAtual;
+    private int tempoAtual;
+
     // ===== Estado: barra de avaliação =====
     private final Analisador analisador = new Analisador(new AvaliadorEquilibrado(), PROFUNDIDADE_AVALIACAO);
     private Thread threadAvaliacao;
@@ -122,11 +138,21 @@ public class JanelaXadrez extends JFrame {
         super("Xadrez — Humanos e IAs");
         montarTela();
         configurarTeclado();
+        setGlassPane(criarTelaDePausa());
+
+        // Ao fechar a janela (no X), guarda a partida em andamento
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                guardarPartidaAoFechar();
+            }
+        });
 
         // Atualiza os mostradores do relógio 10 vezes por segundo
         new Timer(100, e -> atualizarRelogios()).start();
 
-        novaPartida();
+        // Só depois que a janela aparecer: oferece a partida guardada (ou começa uma nova)
+        SwingUtilities.invokeLater(this::comecar);
     }
 
     // ================= Preferências =================
@@ -181,6 +207,10 @@ public class JanelaXadrez extends JFrame {
         JButton botaoContinuar = new JButton("Continuar daqui");
         botaoContinuar.setToolTipText("Joga a partida carregada a partir do lance que está na tela");
         botaoContinuar.addActionListener(e -> continuarDaqui());
+        JButton botaoPausar = new JButton("Pausar");
+        botaoPausar.setToolTipText("Pausa a partida e o relógio (Ctrl+P)");
+        botaoPausar.setFocusable(false);
+        botaoPausar.addActionListener(e -> pausarPartida());
 
         // --- Qualquer mudança nas configurações é lembrada ---
         comboBrancas.addActionListener(e -> salvarPreferencias());
@@ -239,10 +269,13 @@ public class JanelaXadrez extends JFrame {
         centro.add(barra, BorderLayout.WEST);
         centro.add(painel, BorderLayout.CENTER);
 
-        // --- Lateral: relógios + lances + navegação + placar ---
-        JPanel relogios = new JPanel(new GridLayout(1, 2, 6, 0));
-        relogios.add(relogioBrancas);
-        relogios.add(relogioPretas);
+        // --- Lateral: relógios (+ pausar) + lances + navegação + placar ---
+        JPanel mostradores = new JPanel(new GridLayout(1, 2, 6, 0));
+        mostradores.add(relogioBrancas);
+        mostradores.add(relogioPretas);
+        JPanel relogios = new JPanel(new BorderLayout(6, 0));
+        relogios.add(mostradores, BorderLayout.CENTER);
+        relogios.add(botaoPausar, BorderLayout.EAST);
 
         textoLances.setEditable(false);
         textoLances.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 14));
@@ -307,12 +340,48 @@ public class JanelaXadrez extends JFrame {
         return mostrador;
     }
 
-    /** Atalhos: ← e → navegam pelos lances; Ctrl+Z desfaz. Funcionam na janela inteira. */
+    /** A "cortina" da pausa: escurece a janela inteira, esconde o tabuleiro e bloqueia os cliques. */
+    private JPanel criarTelaDePausa() {
+        JPanel tela = new JPanel(new GridBagLayout()) {     // GridBagLayout sozinho centraliza o conteúdo
+            @Override
+            protected void paintComponent(Graphics g) {
+                g.setColor(new Color(15, 15, 18, 235));     // quase opaco: não dá para estudar a posição 😉
+                g.fillRect(0, 0, getWidth(), getHeight());
+            }
+        };
+        tela.setOpaque(false);
+        tela.addMouseListener(new MouseAdapter() {
+            // vazio de propósito: "engole" os cliques para não chegarem ao tabuleiro
+        });
+
+        JLabel titulo = new JLabel("Partida pausada", SwingConstants.CENTER);
+        titulo.setFont(new Font("Segoe UI", Font.BOLD, 34));
+        titulo.setForeground(Color.WHITE);
+
+        JLabel subtitulo = new JLabel("O relógio está parado. Pode ir tomar seu café!", SwingConstants.CENTER);
+        subtitulo.setFont(new Font("Segoe UI", Font.PLAIN, 16));
+        subtitulo.setForeground(new Color(200, 200, 200));
+
+        JButton continuar = new JButton("▶  Continuar");
+        continuar.setFont(new Font("Segoe UI", Font.BOLD, 18));
+        continuar.addActionListener(e -> continuarPartida());
+
+        JPanel caixa = new JPanel(new GridLayout(3, 1, 0, 14));
+        caixa.setOpaque(false);
+        caixa.add(titulo);
+        caixa.add(subtitulo);
+        caixa.add(continuar);
+        tela.add(caixa);
+        return tela;
+    }
+
+    /** Atalhos: ← e → navegam; Ctrl+Z desfaz; Ctrl+P pausa/continua. Funcionam na janela inteira. */
     private void configurarTeclado() {
         JComponent raiz = getRootPane();
         raiz.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("LEFT"), "anterior");
         raiz.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("RIGHT"), "proximo");
         raiz.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("control Z"), "desfazer");
+        raiz.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("control P"), "pausar");
         raiz.getActionMap().put("anterior", new AbstractAction() {
             @Override
             public void actionPerformed(ActionEvent e) {
@@ -331,6 +400,120 @@ public class JanelaXadrez extends JFrame {
                 desfazer();
             }
         });
+        raiz.getActionMap().put("pausar", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                if (estaPausado()) {
+                    continuarPartida();
+                } else {
+                    pausarPartida();
+                }
+            }
+        });
+    }
+
+    // ================= Começo: partida guardada ou nova =================
+
+    /** Roda logo depois que a janela aparece. */
+    private void comecar() {
+        if (Files.exists(ARQUIVO_GUARDADO)) {
+            int resposta = JOptionPane.showConfirmDialog(this,
+                    "Você tem uma partida guardada.\nQuer continuar de onde parou?",
+                    "Partida guardada", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+            if (resposta == JOptionPane.YES_OPTION && retomarPartidaGuardada()) {
+                return;
+            }
+        }
+        novaPartida();
+    }
+
+    /** Guarda a partida em andamento (ou apaga a guardada, se não houver nada para guardar). */
+    private void guardarPartidaAoFechar() {
+        Partida p = partidaAtual;
+        try {
+            boolean temOQueGuardar = p != null && !modoAnalise
+                    && p.getMotivoDoFim() == null && p.getNumeroDeLances() > 0;
+            if (!temOQueGuardar) {
+                Files.deleteIfExists(ARQUIVO_GUARDADO);
+                return;
+            }
+
+            // Tags extras: tudo o que o PGN normal não guarda, mas é preciso para retomar
+            Map<String, String> extras = new LinkedHashMap<>();
+            extras.put("XBrancas", tipoBrancasAtual);
+            extras.put("XPretas", tipoPretasAtual);
+            extras.put("XNivel", String.valueOf(nivelAtual));
+            extras.put("XTempo", String.valueOf(tempoAtual));
+            Relogio r = p.getRelogio();
+            if (r != null) {
+                extras.put("XRelogioBrancas", String.valueOf(r.restante(Cor.BRANCO)));
+                extras.put("XRelogioPretas", String.valueOf(r.restante(Cor.PRETO)));
+            }
+
+            Files.createDirectories(ARQUIVO_GUARDADO.getParent());      // cria a pasta, se não existir
+            Files.writeString(ARQUIVO_GUARDADO, Pgn.gerar(p, extras), StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            System.err.println("Não foi possível guardar a partida: " + ex.getMessage());
+        }
+    }
+
+    /** Lê a partida guardada e continua exatamente de onde parou (já pausada). */
+    private boolean retomarPartidaGuardada() {
+        try {
+            String texto = Files.readString(ARQUIVO_GUARDADO, StandardCharsets.UTF_8);
+            Pgn.PartidaCarregada guardada = Pgn.ler(texto);
+            Map<String, String> tags = guardada.tags();
+
+            // Volta os menus para como estavam naquela partida
+            comboBrancas.setSelectedItem(tags.getOrDefault("XBrancas", "Humano"));
+            comboPretas.setSelectedItem(tags.getOrDefault("XPretas", "IA Equilibrada"));
+            comboNivel.setSelectedIndex(Integer.parseInt(tags.getOrDefault("XNivel", "1")));
+            comboTempo.setSelectedIndex(Integer.parseInt(tags.getOrDefault("XTempo", "0")));
+            lembrarConfiguracaoDaPartida();
+
+            // O relógio volta com o tempo que cada um tinha
+            Relogio relogio = null;
+            if (tags.containsKey("XRelogioBrancas") && tags.containsKey("XRelogioPretas")) {
+                relogio = new Relogio(
+                        Long.parseLong(tags.get("XRelogioBrancas")),
+                        Long.parseLong(tags.get("XRelogioPretas")),
+                        TEMPOS_MS[tempoAtual][1]);
+            }
+
+            Jogador brancas = criarJogador(tipoBrancasAtual);
+            Jogador pretas = criarJogador(tipoPretasAtual);
+            iniciarPartida(brancas, pretas, guardada.posicaoInicial(), guardada.lances(), relogio);
+
+            Files.deleteIfExists(ARQUIVO_GUARDADO);     // já foi retomada (será guardada de novo ao fechar)
+            pausarPartida();                            // volta pausada: você decide quando o relógio anda
+            return true;
+        } catch (IOException | RuntimeException ex) {
+            mostrarErro("Não foi possível retomar a partida guardada:\n" + ex.getMessage());
+            return false;
+        }
+    }
+
+    // ================= Pausa =================
+
+    private boolean estaPausado() {
+        return getGlassPane().isVisible();
+    }
+
+    private void pausarPartida() {
+        if (partidaAtual == null || modoAnalise) {
+            status.setText("Não há partida em andamento para pausar");
+            return;
+        }
+        if (partidaAtual.pausar()) {
+            getGlassPane().setVisible(true);        // a "cortina" desce
+        }
+    }
+
+    private void continuarPartida() {
+        getGlassPane().setVisible(false);           // a "cortina" sobe
+        if (partidaAtual != null) {
+            partidaAtual.retomar();
+        }
     }
 
     // ================= Partidas ao vivo =================
@@ -354,6 +537,14 @@ public class JanelaXadrez extends JFrame {
             return null;
         }
         return new Relogio(TEMPOS_MS[i][0], TEMPOS_MS[i][1]);
+    }
+
+    /** Anota com que configuração a partida está começando (para poder guardá-la depois). */
+    private void lembrarConfiguracaoDaPartida() {
+        tipoBrancasAtual = (String) comboBrancas.getSelectedItem();
+        tipoPretasAtual = (String) comboPretas.getSelectedItem();
+        nivelAtual = comboNivel.getSelectedIndex();
+        tempoAtual = comboTempo.getSelectedIndex();
     }
 
     /** Para a partida ao vivo, se houver uma rodando. */
@@ -392,6 +583,9 @@ public class JanelaXadrez extends JFrame {
 
     /** Volta no tempo até a última vez em que um humano ia jogar. */
     private void desfazer() {
+        if (estaPausado()) {
+            return;
+        }
         if (modoAnalise) {
             irPara(indiceAnalise - 1);      // analisando um PGN: desfazer = voltar um lance
             return;
@@ -428,8 +622,9 @@ public class JanelaXadrez extends JFrame {
 
     /** Começa uma partida com os jogadores e o relógio escolhidos nos menus. */
     private void iniciarPartida(Tabuleiro inicio, List<Lance> lancesAnteriores) {
-        Jogador brancas = criarJogador((String) comboBrancas.getSelectedItem());
-        Jogador pretas = criarJogador((String) comboPretas.getSelectedItem());
+        lembrarConfiguracaoDaPartida();
+        Jogador brancas = criarJogador(tipoBrancasAtual);
+        Jogador pretas = criarJogador(tipoPretasAtual);
         iniciarPartida(brancas, pretas, inicio, lancesAnteriores, criarRelogio());
     }
 
@@ -438,6 +633,7 @@ public class JanelaXadrez extends JFrame {
                                 List<Lance> lancesAnteriores, Relogio relogio) {
         pararPartidaAtual();
         modoAnalise = false;
+        getGlassPane().setVisible(false);           // uma partida nova nunca começa pausada
 
         Partida partida = new Partida(brancas, pretas, false, inicio, lancesAnteriores);
         partida.setPausaEntreLancesMs(velocidade.getValue());
@@ -529,8 +725,8 @@ public class JanelaXadrez extends JFrame {
 
     /** Pede para uma IA forte analisar a posição da tela (numa thread separada). */
     private void pedirDica() {
-        if (pensandoNaDica) {
-            return;                                 // já tem uma dica sendo calculada
+        if (pensandoNaDica || estaPausado()) {
+            return;                                 // já tem uma dica sendo calculada, ou está pausado
         }
         boolean vezDeHumano = partidaAtual != null && partidaAtual.getJogadorDaVez() instanceof JogadorHumano;
         if (!modoAnalise && !vezDeHumano) {
