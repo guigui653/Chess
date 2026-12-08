@@ -98,6 +98,9 @@ public class JanelaXadrez extends JFrame {
 
         JButton botaoNova = new JButton("Nova partida");
         botaoNova.addActionListener(e -> novaPartida());
+        JButton botaoDesfazer = new JButton("⟲ Desfazer");
+        botaoDesfazer.setToolTipText("Volta até a sua última vez de jogar (Ctrl+Z)");
+        botaoDesfazer.addActionListener(e -> desfazer());
         JButton botaoSalvar = new JButton("Salvar PGN");
         botaoSalvar.addActionListener(e -> salvarPgn());
         JButton botaoAbrir = new JButton("Abrir PGN");
@@ -120,6 +123,7 @@ public class JanelaXadrez extends JFrame {
         linha1.add(new JLabel("   Nível:"));
         linha1.add(comboNivel);
         linha1.add(botaoNova);
+        linha1.add(botaoDesfazer);
 
         JPanel linha2 = new JPanel(new FlowLayout(FlowLayout.LEFT));
         linha2.add(new JLabel("Pausa entre lances (ms):"));
@@ -188,11 +192,12 @@ public class JanelaXadrez extends JFrame {
         return botao;
     }
 
-    /** Setas ← e → navegam pelos lances, onde quer que o foco esteja na janela. */
+    /** Atalhos: ← e → navegam pelos lances; Ctrl+Z desfaz. Funcionam na janela inteira. */
     private void configurarTeclado() {
         JComponent raiz = getRootPane();
         raiz.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("LEFT"), "anterior");
         raiz.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("RIGHT"), "proximo");
+        raiz.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("control Z"), "desfazer");
         raiz.getActionMap().put("anterior", new AbstractAction() {
             @Override
             public void actionPerformed(ActionEvent e) {
@@ -203,6 +208,12 @@ public class JanelaXadrez extends JFrame {
             @Override
             public void actionPerformed(ActionEvent e) {
                 irPara(indiceAnalise + 1);
+            }
+        });
+        raiz.getActionMap().put("desfazer", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                desfazer();
             }
         });
     }
@@ -247,13 +258,53 @@ public class JanelaXadrez extends JFrame {
         iniciarPartida(posicoesAnalise.get(0), jaJogados);
     }
 
-    /** Começa uma partida ao vivo a partir de "inicio", já com os lances anteriores aplicados. */
+    /** Volta no tempo até a última vez em que um humano ia jogar. */
+    private void desfazer() {
+        if (modoAnalise) {
+            irPara(indiceAnalise - 1);      // analisando um PGN: desfazer = voltar um lance
+            return;
+        }
+        Partida p = partidaAtual;
+        if (p == null || !temHumano(p)) {
+            status.setText("Desfazer só funciona quando há um humano jogando");
+            return;
+        }
+
+        List<Lance> lances = p.getHistorico();
+        Tabuleiro inicio = p.getPosicaoInicial();
+
+        // Tira lances do fim até cair na vez de um humano
+        int manter = lances.size() - 1;
+        while (manter >= 0 && !(jogadorDepoisDe(p, inicio, manter) instanceof JogadorHumano)) {
+            manter--;
+        }
+        if (manter < 0) {
+            status.setText("Não há lances para desfazer");
+            return;
+        }
+
+        // Mesmos jogadores, mesma posição inicial, só que com menos lances
+        iniciarPartida(p.getBrancas(), p.getPretas(), inicio, lances.subList(0, manter));
+    }
+
+    /** Quem estaria na vez depois de "quantosLances" lances jogados a partir de "inicio". */
+    private static Jogador jogadorDepoisDe(Partida p, Tabuleiro inicio, int quantosLances) {
+        Cor vez = (quantosLances % 2 == 0) ? inicio.getVez() : inicio.getVez().oposta();
+        return (vez == Cor.BRANCO) ? p.getBrancas() : p.getPretas();
+    }
+
+    /** Começa uma partida com os jogadores escolhidos nos menus. */
     private void iniciarPartida(Tabuleiro inicio, List<Lance> lancesAnteriores) {
+        Jogador brancas = criarJogador((String) comboBrancas.getSelectedItem());
+        Jogador pretas = criarJogador((String) comboPretas.getSelectedItem());
+        iniciarPartida(brancas, pretas, inicio, lancesAnteriores);
+    }
+
+    /** Começa uma partida ao vivo a partir de "inicio", já com os lances anteriores aplicados. */
+    private void iniciarPartida(Jogador brancas, Jogador pretas, Tabuleiro inicio, List<Lance> lancesAnteriores) {
         pararPartidaAtual();
         modoAnalise = false;
 
-        Jogador brancas = criarJogador((String) comboBrancas.getSelectedItem());
-        Jogador pretas = criarJogador((String) comboPretas.getSelectedItem());
         Partida partida = new Partida(brancas, pretas, false, inicio, lancesAnteriores);
         partida.setPausaEntreLancesMs(velocidade.getValue());
 

@@ -28,6 +28,7 @@ public class Partida {
     private final Jogador brancas;
     private final Jogador pretas;
     private final boolean mostrar;
+    private final Tabuleiro posicaoInicial;         // de onde a partida começou (para rejogar / desfazer)
 
     // "volatile": estes campos são lidos por OUTRA thread (a da tela)
     private volatile Tabuleiro tabuleiro;
@@ -60,6 +61,7 @@ public class Partida {
         this.brancas = brancas;
         this.pretas = pretas;
         this.mostrar = mostrar;
+        this.posicaoInicial = inicio;
         this.tabuleiro = inicio;
         registrarPosicao();
 
@@ -212,6 +214,16 @@ public class Partida {
 
     public Tabuleiro getTabuleiro() {
         return tabuleiro;
+    }
+
+    /** A posição de onde a partida começou. */
+    public Tabuleiro getPosicaoInicial() {
+        return posicaoInicial;
+    }
+
+    /** Cópia (imutável) de todos os lances jogados até agora. */
+    public List<Lance> getHistorico() {
+        return List.copyOf(historico);
     }
 
     public Lance getUltimoLance() {
