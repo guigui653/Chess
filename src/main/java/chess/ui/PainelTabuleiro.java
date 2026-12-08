@@ -11,6 +11,7 @@ import chess.modelo.TipoPeca;
 
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.Timer;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
@@ -22,11 +23,13 @@ import java.awt.Shape;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.font.GlyphVector;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Área da janela que desenha o tabuleiro.
  * Dois modos: uma PARTIDA ao vivo (com cliques do humano) ou uma POSIÇÃO FIXA (ao navegar num PGN).
+ * Os lances são animados: a peça desliza da casa de origem até a de destino.
  */
 public class PainelTabuleiro extends JPanel {
 
@@ -37,6 +40,9 @@ public class PainelTabuleiro extends JPanel {
     private static final Color DESTAQUE_SELECAO = new Color(100, 160, 230, 170);
     private static final Color BOLINHA = new Color(40, 40, 40, 90);
 
+    private static final int DURACAO_ANIMACAO_MS = 220;
+    private static final int INTERVALO_QUADRO_MS = 15;   // ~60 quadros por segundo
+
     // Modo 1: partida ao vivo
     private Partida partida;
     private int selecionada = -1;      // casa da peça que o humano clicou; -1 = nenhuma
@@ -44,6 +50,12 @@ public class PainelTabuleiro extends JPanel {
     // Modo 2: posição fixa (análise de PGN)
     private Tabuleiro posicaoFixa;
     private Lance lanceFixo;
+
+    // Animação
+    private final Timer relogioAnimacao = new Timer(INTERVALO_QUADRO_MS, e -> proximoQuadro());
+    private final List<int[]> animacoes = new ArrayList<>();   // cada item: {casaDeOrigem, casaDeDestino}
+    private long inicioAnimacao;
+    private Lance ultimoAnimado;                                // para não animar o mesmo lance duas vezes
 
     public PainelTabuleiro() {
         setPreferredSize(new Dimension(560, 560));
@@ -62,20 +74,38 @@ public class PainelTabuleiro extends JPanel {
         this.posicaoFixa = null;
         this.lanceFixo = null;
         this.selecionada = -1;
+        this.ultimoAnimado = partida.getUltimoLance();   // a posição de partida já aparece pronta
+        pararAnimacao();
         repaint();
     }
 
     /** Modo 2: mostra uma posição parada, destacando o lance que levou até ela (pode ser null). */
     public void mostrarPosicao(Tabuleiro posicao, Lance lanceQueLevouAqui) {
+        Tabuleiro anterior = (partida == null) ? posicaoFixa : null;
+
         this.partida = null;
         this.posicaoFixa = posicao;
         this.lanceFixo = lanceQueLevouAqui;
         this.selecionada = -1;
+
+        // Só anima quando AVANÇAMOS um lance (voltar ou pular não anima)
+        if (anterior != null && lanceQueLevouAqui != null && veioDe(anterior, lanceQueLevouAqui, posicao)) {
+            animar(posicao, lanceQueLevouAqui);
+        } else {
+            pararAnimacao();
+        }
         repaint();
     }
 
-    /** Chamado a cada lance, para redesenhar. */
+    /** Chamado a cada lance da partida ao vivo, para redesenhar. */
     public void atualizar() {
+        if (partida != null) {
+            Lance ultimo = partida.getUltimoLance();
+            if (ultimo != null && ultimo != ultimoAnimado) {    // "!=": é um OBJETO lance novo?
+                ultimoAnimado = ultimo;
+                animar(partida.getTabuleiro(), ultimo);
+            }
+        }
         repaint();
     }
 
@@ -86,6 +116,73 @@ public class PainelTabuleiro extends JPanel {
 
     private Lance lanceDestacado() {
         return (partida != null) ? partida.getUltimoLance() : lanceFixo;
+    }
+
+    // ================= Animação =================
+
+    /** "depois" é mesmo a posição "antes" com o lance aplicado? */
+    private static boolean veioDe(Tabuleiro antes, Lance lance, Tabuleiro depois) {
+        Peca p = antes.get(lance.de());
+        if (p == null || p.cor() != antes.getVez()) {
+            return false;
+        }
+        return antes.aplicar(lance).chavePosicao().equals(depois.chavePosicao());
+    }
+
+    /** Começa a animar o lance. "depois" é a posição já com o lance aplicado. */
+    private void animar(Tabuleiro depois, Lance lance) {
+        animacoes.clear();
+        animacoes.add(new int[]{lance.de(), lance.para()});
+
+        // Roque: a torre também desliza
+        Peca p = depois.get(lance.para());
+        int colunas = Math.abs(Tabuleiro.coluna(lance.de()) - Tabuleiro.coluna(lance.para()));
+        if (p != null && p.tipo() == TipoPeca.REI && colunas == 2) {
+            boolean curto = Tabuleiro.coluna(lance.para()) == 6;
+            int torreDe = curto ? lance.para() + 1 : lance.para() - 2;
+            int torrePara = curto ? lance.para() - 1 : lance.para() + 1;
+            animacoes.add(new int[]{torreDe, torrePara});
+        }
+
+        inicioAnimacao = System.currentTimeMillis();
+        relogioAnimacao.restart();
+    }
+
+    private void proximoQuadro() {
+        if (progresso() >= 1.0) {
+            pararAnimacao();
+        }
+        repaint();
+    }
+
+    private void pararAnimacao() {
+        relogioAnimacao.stop();
+        animacoes.clear();
+    }
+
+    /** De 0.0 (começo) a 1.0 (fim), conforme o tempo que passou. */
+    private double progresso() {
+        double p = (System.currentTimeMillis() - inicioAnimacao) / (double) DURACAO_ANIMACAO_MS;
+        return Math.min(1.0, p);
+    }
+
+    /** "Ease-out": começa rápido e freia no final, como um objeto de verdade. */
+    private static double suavizar(double t) {
+        return 1 - Math.pow(1 - t, 3);
+    }
+
+    /** Interpolação linear: o ponto entre "a" e "b", conforme o progresso "t". */
+    private static double lerp(double a, double b, double t) {
+        return a + (b - a) * t;
+    }
+
+    private boolean estaSendoAnimada(int casaDestino) {
+        for (int[] a : animacoes) {
+            if (a[1] == casaDestino) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ================= Coordenadas (com o tabuleiro possivelmente virado) =================
@@ -251,27 +348,42 @@ public class PainelTabuleiro extends JPanel {
         int lado = lado();
         Font fonte = new Font(Font.SERIF, Font.PLAIN, (int) (lado * 0.8));
 
+        // 1) As peças paradas (as que estão se movendo são desenhadas depois)
         for (int casa = 0; casa < 64; casa++) {
             Peca p = t.get(casa);
+            if (p == null || estaSendoAnimada(casa)) {
+                continue;
+            }
+            desenharPeca(g, p, colunaNaTela(casa) * lado, linhaNaTela(casa) * lado, lado, fonte);
+        }
+
+        // 2) As peças em movimento, POR CIMA das outras
+        double k = suavizar(progresso());
+        for (int[] a : animacoes) {
+            Peca p = t.get(a[1]);           // a peça já está no destino; só a DESENHAMOS no caminho
             if (p == null) {
                 continue;
             }
-            int x = colunaNaTela(casa) * lado;
-            int y = linhaNaTela(casa) * lado;
-
-            GlyphVector glifo = fonte.createGlyphVector(g.getFontRenderContext(), simbolo(p));
-            var limites = glifo.getPixelBounds(null, 0, 0);
-            float px = x + (lado - limites.width) / 2f - limites.x;
-            float py = y + (lado - limites.height) / 2f - limites.y;
-            Shape forma = glifo.getOutline(px, py);
-
-            boolean branca = p.cor() == Cor.BRANCO;
-            g.setColor(branca ? Color.WHITE : new Color(30, 30, 30));
-            g.fill(forma);
-            g.setColor(branca ? Color.BLACK : new Color(140, 140, 140));
-            g.setStroke(new BasicStroke(Math.max(1f, lado / 45f)));
-            g.draw(forma);
+            double x = lerp(colunaNaTela(a[0]) * lado, colunaNaTela(a[1]) * lado, k);
+            double y = lerp(linhaNaTela(a[0]) * lado, linhaNaTela(a[1]) * lado, k);
+            desenharPeca(g, p, x, y, lado, fonte);
         }
+    }
+
+    /** Desenha uma peça com o canto superior esquerdo em (x, y): pode ser entre duas casas. */
+    private void desenharPeca(Graphics2D g, Peca p, double x, double y, int lado, Font fonte) {
+        GlyphVector glifo = fonte.createGlyphVector(g.getFontRenderContext(), simbolo(p));
+        var limites = glifo.getPixelBounds(null, 0, 0);
+        float px = (float) (x + (lado - limites.width) / 2.0 - limites.x);
+        float py = (float) (y + (lado - limites.height) / 2.0 - limites.y);
+        Shape forma = glifo.getOutline(px, py);
+
+        boolean branca = p.cor() == Cor.BRANCO;
+        g.setColor(branca ? Color.WHITE : new Color(30, 30, 30));
+        g.fill(forma);
+        g.setColor(branca ? Color.BLACK : new Color(140, 140, 140));
+        g.setStroke(new BasicStroke(Math.max(1f, lado / 45f)));
+        g.draw(forma);
     }
 
     private static String simbolo(Peca p) {
