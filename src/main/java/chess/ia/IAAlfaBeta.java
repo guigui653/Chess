@@ -8,12 +8,13 @@ import chess.modelo.Peca;
 import chess.modelo.Tabuleiro;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 
 /**
- * Minimax com poda alfa-beta + busca de quiescência + aprofundamento iterativo.
+ * Minimax com poda alfa-beta + quiescência + aprofundamento iterativo + tabela de transposição.
  * Com relógio, a IA divide o tempo que tem e para de pensar quando o prazo acaba.
  */
 public class IAAlfaBeta implements Jogador {
@@ -23,14 +24,29 @@ public class IAAlfaBeta implements Jogador {
     private static final int LANCES_QUE_AINDA_FALTAM = 30;   // "tempo do lance = restante / 30"
     private static final long TEMPO_MINIMO_MS = 50;
 
+    // ----- Tabela de transposição -----
+    private static final int TAMANHO_TABELA = 1 << 19;       // 2^19 = 524.288 posições
+    private static final byte EXATO = 0;                     // a nota é exatamente esta
+    private static final byte MINIMO = 1;                    // a nota é PELO MENOS esta (houve corte)
+    private static final byte MAXIMO = 2;                    // a nota é NO MÁXIMO esta
+
+    /** O que a tabela lembra sobre uma posição. */
+    private record Entrada(long chave, int profundidade, int nota, byte tipo, Lance melhor) {
+    }
+
+    private final Entrada[] tabela = new Entrada[TAMANHO_TABELA];
+    private Cor corDaTabela;                    // as notas são do ponto de vista desta cor
+
     private final Avaliador avaliador;
     private final int profundidade;              // a profundidade MÁXIMA (a do nível escolhido)
     private final boolean embaralhar;
     private boolean mostrarDetalhes = true;
     private boolean usarQuiescencia = true;
     private long posicoesAnalisadas;
+    private long acertosNaTabela;
 
-    private long tempoParaEsteLance = 0;         // 0 = sem limite (partida sem relógio)
+    private long tempoPadraoPorLance = 0;        // usado quando NÃO há relógio (0 = sem limite)
+    private long tempoParaEsteLance = 0;         // 0 = sem limite
     private long prazo;                          // o instante (em ms) em que a busca tem que parar
 
     /** Sinal interno de "pare tudo e volte": o tempo acabou ou a partida foi cancelada. */
@@ -63,11 +79,17 @@ public class IAAlfaBeta implements Jogador {
         return this;
     }
 
+    /** Em partidas SEM relógio, pensa no máximo este tempo por lance (útil para profundidades altas). */
+    public IAAlfaBeta comTempoPorLance(long ms) {
+        this.tempoPadraoPorLance = ms;
+        return this;
+    }
+
     /** A partida avisa o tempo antes de cada lance: a IA decide quanto vai gastar. */
     @Override
     public void informarTempo(long restanteMs) {
         if (restanteMs < 0) {
-            tempoParaEsteLance = 0;                                         // sem relógio: sem limite
+            tempoParaEsteLance = tempoPadraoPorLance;                        // sem relógio
         } else {
             tempoParaEsteLance = Math.max(TEMPO_MINIMO_MS, restanteMs / LANCES_QUE_AINDA_FALTAM);
         }
@@ -76,7 +98,12 @@ public class IAAlfaBeta implements Jogador {
     @Override
     public Lance escolherLance(Tabuleiro tabuleiro) {
         Cor minhaCor = tabuleiro.getVez();
+        if (minhaCor != corDaTabela) {
+            Arrays.fill(tabela, null);          // notas guardadas do ponto de vista da outra cor: não servem
+            corDaTabela = minhaCor;
+        }
         posicoesAnalisadas = 0;
+        acertosNaTabela = 0;
         long inicio = System.currentTimeMillis();
         prazo = (tempoParaEsteLance > 0) ? inicio + tempoParaEsteLance : Long.MAX_VALUE;
 
@@ -127,7 +154,7 @@ public class IAAlfaBeta implements Jogador {
             long tempo = System.currentTimeMillis() - inicio;
             System.out.println("[" + nome() + "] chegou à profundidade " + profundidadeCompleta
                     + ", analisou " + posicoesAnalisadas + " posições em " + tempo
-                    + " ms (nota: " + melhorNota + ")");
+                    + " ms, a tabela ajudou " + acertosNaTabela + " vezes (nota: " + melhorNota + ")");
         }
         return melhorLance;
     }
@@ -155,27 +182,83 @@ public class IAAlfaBeta implements Jogador {
                     : avaliador.avaliar(t, minhaCor);
         }
 
-        ordenar(t, lances);
+        // ----- 1) "Já vi esta posição antes?" -----
+        long chave = Zobrist.hash(t);
+        int indice = (int) (chave & (TAMANHO_TABELA - 1));     // os últimos 19 bits viram a "gaveta"
+        int alfaOriginal = alfa;
+        int betaOriginal = beta;
+        Lance lanceDaTabela = null;
 
+        Entrada guardada = tabela[indice];
+        if (guardada != null && guardada.chave() == chave) {
+            lanceDaTabela = guardada.melhor();
+            if (guardada.profundidade() >= prof) {             // só confia se olhou pelo menos tão fundo
+                acertosNaTabela++;
+                switch (guardada.tipo()) {
+                    case EXATO -> {
+                        return guardada.nota();
+                    }
+                    case MINIMO -> alfa = Math.max(alfa, guardada.nota());
+                    default -> beta = Math.min(beta, guardada.nota());
+                }
+                if (alfa >= beta) {
+                    return guardada.nota();
+                }
+            }
+        }
+
+        // ----- 2) Busca normal, testando primeiro o melhor lance da última vez -----
+        ordenar(t, lances);
+        if (lanceDaTabela != null && lances.remove(lanceDaTabela)) {
+            lances.add(0, lanceDaTabela);
+        }
+
+        Lance melhor = null;
+        int resultado;
         if (t.getVez() == minhaCor) {
             for (Lance lance : lances) {
                 int nota = alfaBeta(t.aplicar(lance), prof - 1, alfa, beta, minhaCor, distancia + 1);
-                alfa = Math.max(alfa, nota);
+                if (nota > alfa) {
+                    alfa = nota;
+                    melhor = lance;
+                }
                 if (alfa >= beta) {
                     break;
                 }
             }
-            return alfa;
+            resultado = alfa;
         } else {
             for (Lance lance : lances) {
                 int nota = alfaBeta(t.aplicar(lance), prof - 1, alfa, beta, minhaCor, distancia + 1);
-                beta = Math.min(beta, nota);
+                if (nota < beta) {
+                    beta = nota;
+                    melhor = lance;
+                }
                 if (alfa >= beta) {
                     break;
                 }
             }
-            return beta;
+            resultado = beta;
         }
+
+        // ----- 3) Anota na tabela para a próxima vez -----
+        guardar(indice, chave, prof, resultado, alfaOriginal, betaOriginal, melhor);
+        return resultado;
+    }
+
+    private void guardar(int indice, long chave, int prof, int nota, int alfaOriginal, int betaOriginal, Lance melhor) {
+        if (Math.abs(nota) >= LIMITE_MATE) {
+            return;     // notas de mate dependem da distância até a raiz: guardar daria confusão
+        }
+        byte tipo;
+        if (nota <= alfaOriginal) {
+            tipo = MAXIMO;          // ninguém passou do alfa: a nota real pode ser ainda menor
+        } else if (nota >= betaOriginal) {
+            tipo = MINIMO;          // houve corte: a nota real pode ser ainda maior
+        } else {
+            tipo = EXATO;
+        }
+        tabela[indice] = new Entrada(chave, prof, nota, tipo, melhor);
     }
 
     /**

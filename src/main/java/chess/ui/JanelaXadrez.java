@@ -4,6 +4,7 @@ import chess.Partida;
 import chess.Pgn;
 import chess.Relogio;
 import chess.ia.Analisador;
+import chess.ia.Avaliador;
 import chess.ia.AvaliadorAgressivo;
 import chess.ia.AvaliadorDefensivo;
 import chess.ia.AvaliadorEquilibrado;
@@ -68,8 +69,11 @@ public class JanelaXadrez extends JFrame {
             "Humano", "IA Equilibrada", "IA Agressiva", "IA Defensiva", "IA Aleatória"
     };
     private static final String[] NIVEIS = {
-            "Fácil (2 lances)", "Médio (3 lances)", "Difícil (4 lances)"
+            "Fácil (2 lances)", "Médio (3 lances)", "Difícil (4 lances)", "Mestre (até 8, pelo tempo)"
     };
+    private static final int[] PROFUNDIDADES = {2, 3, 4, 8};     // uma para cada nível acima
+    private static final int NIVEL_MESTRE = 3;
+    private static final long TEMPO_MESTRE_SEM_RELOGIO_MS = 5_000;
 
     /** Controles de tempo: o texto do menu e {tempo de cada lado, incremento} em milissegundos. */
     private static final String[] TEMPOS = {
@@ -520,14 +524,23 @@ public class JanelaXadrez extends JFrame {
 
     /** "Fábrica" de jogadores: transforma a opção escolhida na lista num objeto Jogador. */
     private Jogador criarJogador(String tipo) {
-        int profundidade = comboNivel.getSelectedIndex() + 2;   // Fácil=2, Médio=3, Difícil=4
         return switch (tipo) {
             case "Humano" -> new JogadorHumano();
-            case "IA Agressiva" -> new IAAlfaBeta(new AvaliadorAgressivo(), profundidade).silenciosa();
-            case "IA Defensiva" -> new IAAlfaBeta(new AvaliadorDefensivo(), profundidade).silenciosa();
+            case "IA Agressiva" -> criarIA(new AvaliadorAgressivo());
+            case "IA Defensiva" -> criarIA(new AvaliadorDefensivo());
             case "IA Aleatória" -> new IAAleatoria();
-            default -> new IAAlfaBeta(new AvaliadorEquilibrado(), profundidade).silenciosa();
+            default -> criarIA(new AvaliadorEquilibrado());
         };
+    }
+
+    /** Uma IA alfa-beta no nível escolhido no menu. */
+    private IAAlfaBeta criarIA(Avaliador avaliador) {
+        int nivel = comboNivel.getSelectedIndex();
+        IAAlfaBeta ia = new IAAlfaBeta(avaliador, PROFUNDIDADES[nivel]).silenciosa();
+        if (nivel == NIVEL_MESTRE) {
+            ia.comTempoPorLance(TEMPO_MESTRE_SEM_RELOGIO_MS);    // sem relógio, não pensa para sempre
+        }
+        return ia;
     }
 
     /** Cria o relógio escolhido no menu (ou null, para "Sem relógio"). */
