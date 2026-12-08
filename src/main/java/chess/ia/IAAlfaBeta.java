@@ -13,18 +13,32 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * Minimax com poda alfa-beta + busca de quiescência.
+ * Minimax com poda alfa-beta + busca de quiescência + aprofundamento iterativo.
+ * Com relógio, a IA divide o tempo que tem e para de pensar quando o prazo acaba.
  */
 public class IAAlfaBeta implements Jogador {
 
     private static final int MATE = 1_000_000;
+    private static final int LIMITE_MATE = MATE - 1000;
+    private static final int LANCES_QUE_AINDA_FALTAM = 30;   // "tempo do lance = restante / 30"
+    private static final long TEMPO_MINIMO_MS = 50;
 
     private final Avaliador avaliador;
-    private final int profundidade;
+    private final int profundidade;              // a profundidade MÁXIMA (a do nível escolhido)
     private final boolean embaralhar;
     private boolean mostrarDetalhes = true;
     private boolean usarQuiescencia = true;
     private long posicoesAnalisadas;
+
+    private long tempoParaEsteLance = 0;         // 0 = sem limite (partida sem relógio)
+    private long prazo;                          // o instante (em ms) em que a busca tem que parar
+
+    /** Sinal interno de "pare tudo e volte": o tempo acabou ou a partida foi cancelada. */
+    private static final class TempoEsgotado extends RuntimeException {
+        TempoEsgotado() {
+            super(null, null, false, false);     // sem "stack trace": fica bem mais rápida de lançar
+        }
+    }
 
     public IAAlfaBeta(Avaliador avaliador, int profundidade) {
         this(avaliador, profundidade, true);
@@ -49,11 +63,22 @@ public class IAAlfaBeta implements Jogador {
         return this;
     }
 
+    /** A partida avisa o tempo antes de cada lance: a IA decide quanto vai gastar. */
+    @Override
+    public void informarTempo(long restanteMs) {
+        if (restanteMs < 0) {
+            tempoParaEsteLance = 0;                                         // sem relógio: sem limite
+        } else {
+            tempoParaEsteLance = Math.max(TEMPO_MINIMO_MS, restanteMs / LANCES_QUE_AINDA_FALTAM);
+        }
+    }
+
     @Override
     public Lance escolherLance(Tabuleiro tabuleiro) {
         Cor minhaCor = tabuleiro.getVez();
         posicoesAnalisadas = 0;
         long inicio = System.currentTimeMillis();
+        prazo = (tempoParaEsteLance > 0) ? inicio + tempoParaEsteLance : Long.MAX_VALUE;
 
         List<Lance> lances = new ArrayList<>(GeradorLances.legais(tabuleiro));
         if (embaralhar) {
@@ -61,31 +86,63 @@ public class IAAlfaBeta implements Jogador {
         }
         ordenar(tabuleiro, lances);
 
-        Lance melhorLance = lances.get(0);
-        int alfa = Integer.MIN_VALUE;
-        int beta = Integer.MAX_VALUE;
+        Lance melhorLance = lances.get(0);      // resposta de emergência, se nem a camada 1 terminar
+        int melhorNota = 0;
+        int profundidadeCompleta = 0;
 
-        for (Lance lance : lances) {
-            if (Thread.currentThread().isInterrupted()) {
-                break;      // a partida foi cancelada: para de pensar
+        // Aprofundamento iterativo: camada 1, depois 2, depois 3... até o máximo ou até o tempo acabar
+        for (int prof = 1; prof <= profundidade; prof++) {
+            Lance melhorDaCamada = null;
+            int alfa = Integer.MIN_VALUE;
+            try {
+                for (Lance lance : lances) {
+                    int nota = alfaBeta(tabuleiro.aplicar(lance), prof - 1, alfa, Integer.MAX_VALUE, minhaCor, 1);
+                    if (melhorDaCamada == null || nota > alfa) {
+                        alfa = nota;
+                        melhorDaCamada = lance;
+                    }
+                }
+            } catch (TempoEsgotado e) {
+                break;          // camada incompleta: não dá para confiar nela, fica com a anterior
             }
-            int nota = alfaBeta(tabuleiro.aplicar(lance), profundidade - 1, alfa, beta, minhaCor, 1);
-            if (nota > alfa) {
-                alfa = nota;
-                melhorLance = lance;
+
+            melhorLance = melhorDaCamada;
+            melhorNota = alfa;
+            profundidadeCompleta = prof;
+
+            // O melhor lance desta camada é o primeiro a ser testado na próxima (mais cortes!)
+            lances.remove(melhorLance);
+            lances.add(0, melhorLance);
+
+            if (Math.abs(melhorNota) >= LIMITE_MATE) {
+                break;          // achou um mate (ou viu que vai levar): pensar mais não muda nada
+            }
+            long decorrido = System.currentTimeMillis() - inicio;
+            if (tempoParaEsteLance > 0 && decorrido > tempoParaEsteLance / 2) {
+                break;          // a próxima camada demoraria bem mais do que o que sobrou
             }
         }
 
         if (mostrarDetalhes) {
             long tempo = System.currentTimeMillis() - inicio;
-            System.out.println("[" + nome() + "] analisou " + posicoesAnalisadas
-                    + " posições em " + tempo + " ms (nota: " + alfa + ")");
+            System.out.println("[" + nome() + "] chegou à profundidade " + profundidadeCompleta
+                    + ", analisou " + posicoesAnalisadas + " posições em " + tempo
+                    + " ms (nota: " + melhorNota + ")");
         }
         return melhorLance;
     }
 
+    /** A cada 1024 posições, confere o relógio e se a partida foi cancelada. */
+    private void verificarTempo() {
+        if (posicoesAnalisadas % 1024 == 0
+                && (System.currentTimeMillis() > prazo || Thread.currentThread().isInterrupted())) {
+            throw new TempoEsgotado();
+        }
+    }
+
     private int alfaBeta(Tabuleiro t, int prof, int alfa, int beta, Cor minhaCor, int distancia) {
         posicoesAnalisadas++;
+        verificarTempo();
         List<Lance> lances = GeradorLances.legais(t);
 
         if (lances.isEmpty()) {
@@ -152,6 +209,7 @@ public class IAAlfaBeta implements Jogador {
         for (Lance lance : taticos) {
             Tabuleiro depois = t.aplicar(lance);
             posicoesAnalisadas++;
+            verificarTempo();
             List<Lance> respostas = GeradorLances.legais(depois);
 
             int nota = respostas.isEmpty()

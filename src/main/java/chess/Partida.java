@@ -122,6 +122,9 @@ public class Partida {
             Cor cor = tabuleiro.getVez();
             long inicio = System.currentTimeMillis();
 
+            // Avisa quanto tempo o jogador tem (-1 = sem relógio): a IA usa isso para se organizar
+            daVez.informarTempo(relogio != null ? relogio.restante(cor) : -1);
+
             Thread juiz = ligarRelogio(cor);
             Lance lance = daVez.escolherLance(tabuleiro);
             desligarRelogio(juiz);

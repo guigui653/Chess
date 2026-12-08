@@ -3,15 +3,18 @@ package chess.jogadores;
 import chess.modelo.Lance;
 import chess.modelo.Tabuleiro;
 
-/**
- * Qualquer um que saiba escolher um lance: pessoa ou IA.
- * O jogo só conversa com esta interface, sem saber quem está do outro lado.
- */
+/** Qualquer coisa que saiba escolher um lance: um humano, uma IA... */
 public interface Jogador {
 
-    /** Recebe a posição atual e devolve o lance escolhido (sempre um lance legal). */
     Lance escolherLance(Tabuleiro tabuleiro);
 
-    /** Nome para mostrar na tela. */
     String nome();
+
+    /**
+     * Avisa quanto tempo o jogador tem no relógio, logo antes de pedir o lance.
+     * @param restanteMs tempo restante em milissegundos, ou -1 se a partida não tem relógio
+     */
+    default void informarTempo(long restanteMs) {
+        // Por padrão, ignora: humanos olham o relógio na tela, e as IAs simples não ligam para o tempo
+    }
 }
