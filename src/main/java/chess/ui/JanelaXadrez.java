@@ -98,11 +98,36 @@ public class JanelaXadrez extends JFrame {
         novaPartida();
     }
 
+    // ================= Preferências =================
+
+    /** Coloca nos componentes os valores da última vez (ou os padrões, na primeira vez). */
+    private void carregarPreferencias() {
+        comboBrancas.setSelectedItem(PREFERENCIAS.get("brancas", "Humano"));
+        comboPretas.setSelectedItem(PREFERENCIAS.get("pretas", "IA Equilibrada"));
+
+        int nivel = PREFERENCIAS.getInt("nivel", 1);
+        comboNivel.setSelectedIndex(Math.max(0, Math.min(nivel, NIVEIS.length - 1)));   // protege de valores estranhos
+
+        velocidade.setValue(PREFERENCIAS.getInt("velocidade", 500));
+        repetir.setSelected(PREFERENCIAS.getBoolean("repetir", false));
+        som.setSelected(PREFERENCIAS.getBoolean("som", true));
+        Sons.setLigado(som.isSelected());
+    }
+
+    /** Grava o estado atual de todos os componentes. */
+    private void salvarPreferencias() {
+        PREFERENCIAS.put("brancas", (String) comboBrancas.getSelectedItem());
+        PREFERENCIAS.put("pretas", (String) comboPretas.getSelectedItem());
+        PREFERENCIAS.putInt("nivel", comboNivel.getSelectedIndex());
+        PREFERENCIAS.putInt("velocidade", velocidade.getValue());
+        PREFERENCIAS.putBoolean("repetir", repetir.isSelected());
+        PREFERENCIAS.putBoolean("som", som.isSelected());
+    }
+
     // ================= Montagem da tela =================
 
     private void montarTela() {
-        comboPretas.setSelectedItem("IA Equilibrada");
-        comboNivel.setSelectedIndex(1);
+        carregarPreferencias();     // ANTES dos "ouvintes", para não salvar no meio do carregamento
 
         JButton botaoNova = new JButton("Nova partida");
         botaoNova.addActionListener(e -> novaPartida());
@@ -119,20 +144,24 @@ public class JanelaXadrez extends JFrame {
         JButton botaoContinuar = new JButton("Continuar daqui");
         botaoContinuar.setToolTipText("Joga a partida carregada a partir do lance que está na tela");
         botaoContinuar.addActionListener(e -> continuarDaqui());
+
+        // --- Qualquer mudança nas configurações é lembrada ---
+        comboBrancas.addActionListener(e -> salvarPreferencias());
+        comboPretas.addActionListener(e -> salvarPreferencias());
+        comboNivel.addActionListener(e -> salvarPreferencias());
+        repetir.addActionListener(e -> salvarPreferencias());
+        som.setToolTipText("Liga ou desliga os efeitos sonoros");
+        som.addActionListener(e -> {
+            Sons.setLigado(som.isSelected());
+            salvarPreferencias();
+        });
         velocidade.addChangeListener(e -> {
             if (partidaAtual != null) {
                 partidaAtual.setPausaEntreLancesMs(velocidade.getValue());
             }
-        });
-
-        // --- Som: começa como estava da última vez (ligado, se for a primeira vez) ---
-        boolean somLigado = PREFERENCIAS.getBoolean("som", true);
-        som.setSelected(somLigado);
-        Sons.setLigado(somLigado);
-        som.setToolTipText("Liga ou desliga os efeitos sonoros");
-        som.addActionListener(e -> {
-            Sons.setLigado(som.isSelected());
-            PREFERENCIAS.putBoolean("som", som.isSelected());   // lembra para a próxima vez
+            if (!velocidade.getValueIsAdjusting()) {    // só salva quando você SOLTA o slider
+                salvarPreferencias();
+            }
         });
 
         // --- Topo: duas linhas de configurações ---
