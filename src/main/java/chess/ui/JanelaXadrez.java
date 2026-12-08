@@ -49,6 +49,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.prefs.Preferences;
 
 /** A janela principal: menu, tabuleiro, lista de lances, placar e análise de PGN. */
 public class JanelaXadrez extends JFrame {
@@ -61,12 +62,16 @@ public class JanelaXadrez extends JFrame {
     };
     private static final int PROFUNDIDADE_DICA = 4;   // o "professor" pensa sempre no nível difícil
 
+    /** Configurações que o programa lembra entre uma execução e outra. */
+    private static final Preferences PREFERENCIAS = Preferences.userNodeForPackage(JanelaXadrez.class);
+
     // ===== Componentes =====
     private final JComboBox<String> comboBrancas = new JComboBox<>(TIPOS);
     private final JComboBox<String> comboPretas = new JComboBox<>(TIPOS);
     private final JComboBox<String> comboNivel = new JComboBox<>(NIVEIS);
     private final JSlider velocidade = new JSlider(0, 2000, 500);
     private final JCheckBox repetir = new JCheckBox("Repetir automaticamente (IA × IA)");
+    private final JCheckBox som = new JCheckBox("Som");
     private final PainelTabuleiro painel = new PainelTabuleiro();
     private final JTextArea textoLances = new JTextArea();
     private final JTextArea textoPlacar = new JTextArea();
@@ -120,6 +125,16 @@ public class JanelaXadrez extends JFrame {
             }
         });
 
+        // --- Som: começa como estava da última vez (ligado, se for a primeira vez) ---
+        boolean somLigado = PREFERENCIAS.getBoolean("som", true);
+        som.setSelected(somLigado);
+        Sons.setLigado(somLigado);
+        som.setToolTipText("Liga ou desliga os efeitos sonoros");
+        som.addActionListener(e -> {
+            Sons.setLigado(som.isSelected());
+            PREFERENCIAS.putBoolean("som", som.isSelected());   // lembra para a próxima vez
+        });
+
         // --- Topo: duas linhas de configurações ---
         JPanel linha1 = new JPanel(new FlowLayout(FlowLayout.LEFT));
         linha1.add(new JLabel("Brancas:"));
@@ -139,6 +154,7 @@ public class JanelaXadrez extends JFrame {
         velocidade.setPaintLabels(true);
         linha2.add(velocidade);
         linha2.add(repetir);
+        linha2.add(som);
         linha2.add(botaoSalvar);
         linha2.add(botaoAbrir);
         linha2.add(botaoContinuar);
