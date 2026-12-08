@@ -31,7 +31,7 @@ import java.util.List;
 /**
  * Área da janela que desenha o tabuleiro.
  * Dois modos: uma PARTIDA ao vivo (com cliques do humano) ou uma POSIÇÃO FIXA (ao navegar num PGN).
- * Os lances são animados, e uma seta pode mostrar a dica da IA.
+ * Os lances são animados e têm som, e uma seta pode mostrar a dica da IA.
  */
 public class PainelTabuleiro extends JPanel {
 
@@ -133,7 +133,7 @@ public class PainelTabuleiro extends JPanel {
         return (partida != null) ? partida.getUltimoLance() : lanceFixo;
     }
 
-    // ================= Animação =================
+    // ================= Animação e som =================
 
     /** "depois" é mesmo a posição "antes" com o lance aplicado? */
     private static boolean veioDe(Tabuleiro antes, Lance lance, Tabuleiro depois) {
@@ -144,7 +144,7 @@ public class PainelTabuleiro extends JPanel {
         return antes.aplicar(lance).chavePosicao().equals(depois.chavePosicao());
     }
 
-    /** Começa a animar o lance. "depois" é a posição já com o lance aplicado. */
+    /** Começa a animar o lance (e toca o som dele). "depois" é a posição já com o lance aplicado. */
     private void animar(Tabuleiro depois, Lance lance) {
         animacoes.clear();
         animacoes.add(new int[]{lance.de(), lance.para()});
@@ -152,7 +152,8 @@ public class PainelTabuleiro extends JPanel {
         // Roque: a torre também desliza
         Peca p = depois.get(lance.para());
         int colunas = Math.abs(Tabuleiro.coluna(lance.de()) - Tabuleiro.coluna(lance.para()));
-        if (p != null && p.tipo() == TipoPeca.REI && colunas == 2) {
+        boolean roque = p != null && p.tipo() == TipoPeca.REI && colunas == 2;
+        if (roque) {
             boolean curto = Tabuleiro.coluna(lance.para()) == 6;
             int torreDe = curto ? lance.para() + 1 : lance.para() - 2;
             int torrePara = curto ? lance.para() - 1 : lance.para() + 1;
@@ -161,6 +162,35 @@ public class PainelTabuleiro extends JPanel {
 
         inicioAnimacao = System.currentTimeMillis();
         relogioAnimacao.restart();
+        Sons.tocar(escolherSom(depois, lance, roque));
+    }
+
+    /** Do mais importante para o menos importante: fim > xeque > roque > captura > lance comum. */
+    private static Sons.Som escolherSom(Tabuleiro depois, Lance lance, boolean roque) {
+        if (GeradorLances.legais(depois).isEmpty()) {
+            return Sons.Som.FIM;                    // xeque-mate ou afogamento
+        }
+        if (GeradorLances.emXeque(depois)) {
+            return Sons.Som.XEQUE;
+        }
+        if (roque) {
+            return Sons.Som.ROQUE;
+        }
+        return foiCaptura(depois, lance) ? Sons.Som.CAPTURAR : Sons.Som.MOVER;
+    }
+
+    /**
+     * Descobre se houve captura olhando só a posição DEPOIS do lance (a peça capturada já sumiu!):
+     * - peão (ou promoção): só captura andando na diagonal, ou seja, mudando de coluna;
+     * - outras peças: o contador da regra dos 50 lances zera numa captura.
+     */
+    private static boolean foiCaptura(Tabuleiro depois, Lance lance) {
+        Peca p = depois.get(lance.para());
+        boolean mudouDeColuna = Tabuleiro.coluna(lance.de()) != Tabuleiro.coluna(lance.para());
+        if (lance.promocao() != null || (p != null && p.tipo() == TipoPeca.PEAO)) {
+            return mudouDeColuna;
+        }
+        return depois.getMeiosLancesSemProgresso() == 0;
     }
 
     private void proximoQuadro() {
